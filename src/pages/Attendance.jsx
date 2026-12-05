@@ -25,7 +25,7 @@ export default function Attendance({me,role,employees=[],attendance,currentAtten
 ["status","Status",value=>(
   <span className={
     'badge '+(
-      value==='Late'?'pink':
+      value==='Late'?'rose':
       value==='Present'?'green':'amber'
     )
   }>
