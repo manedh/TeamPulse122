@@ -2,9 +2,12 @@
 export const today=()=>indiaDate();
 export const emptyData=()=>({teamPresence:[],employees:[],projects:[],tasks:[],attendance:[],worklogs:[],leaves:[],announcements:[]});
 let token=sessionStorage.getItem('teampulse-session')||'';
+let demoRequestHandler=null;
 export const hasSession=()=>Boolean(token);
 export function setSession(value){token=value||'';if(token)sessionStorage.setItem('teampulse-session',token);else sessionStorage.removeItem('teampulse-session');}
+export function setDemoRequestHandler(handler){demoRequestHandler=handler;}
 export async function request(action,payload={}){
+ if(demoRequestHandler)return demoRequestHandler(action,payload);
  const body={action,payload,token};let response;
  if(window.google?.script?.run){response=await new Promise((resolve,reject)=>window.google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(body));}
  else{let r;try{r=await fetch('/api/teampulse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});response=await r.json();}catch{throw new Error('Cannot connect to TeamPulse. Please try again.');}}

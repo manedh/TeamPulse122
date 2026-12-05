@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+const storage=new Map();
+globalThis.sessionStorage={
+ getItem:key=>storage.get(key)||null,
+ setItem:(key,value)=>storage.set(key,String(value)),
+ removeItem:key=>storage.delete(key)
+};
+
+const branding=await import('../src/utils/organizationBranding.js');
+const validation=await import('../src/utils/organizationValidation.js');
+const organizations=await import('../src/data/organizationApi.js');
+
+test('brand tokens automatically choose AA-readable text for light and dark themes',()=>{
+ for(const color of ['#2563a6','#ffffff','#facc15','#111827']){
+  const tokens=branding.getBrandTokens(color,'light');
+  assert.ok(branding.contrastRatio(tokens['--brand'],tokens['--brand-contrast'])>=4.5);
+  assert.ok(branding.getBrandTokens(color,'dark')['--brand-soft']);
+ }
+ assert.equal(branding.getBrandTokens('not-a-color')['--brand'],'#2563a6');
+});
+
+test('organization registration validates fields, password bytes, and consent',()=>{
+ const good={name:'Northwind',industry:'Technology',email:'hello@example.test',address:'Main street',country:'India',timezone:'Asia/Kolkata',adminName:'Sam Lee',adminEmail:'sam@example.test',password:'correct-horse',confirmPassword:'correct-horse',termsAccepted:true};
+ assert.deepEqual(validation.validateOrganizationRegistration(good),{});
+ assert.equal(validation.validateOrganizationRegistration({...good,password:'a'.repeat(12),confirmPassword:'a'.repeat(12)})?.password,undefined);
+ assert.match(validation.validateOrganizationRegistration({...good,password:'€'.repeat(25),confirmPassword:'€'.repeat(25)}).password,/72 UTF-8 bytes/);
+ assert.match(validation.validateOrganizationRegistration({...good,termsAccepted:false}).termsAccepted,/Terms and Privacy/);
+});
+
+test('organization logo validation allows only image files up to one megabyte',async()=>{
+ assert.equal(await validation.validateOrganizationLogo({name:'brand.webp',type:'image/webp',size:1024*1024}),'');
+ assert.match(await validation.validateOrganizationLogo({name:'brand.svg',type:'image/svg+xml',size:20}),/SVG files are not supported/);
+ assert.match(await validation.validateOrganizationLogo({name:'brand.png',type:'image/png',size:1024*1024+1}),/1 MB or smaller/);
+ const disguisedSvg=Object.assign(new Blob(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'],{type:'image/png'}),{name:'brand.png'});
+ assert.match(await validation.validateOrganizationLogo(disguisedSvg),/not a valid PNG/);
+});
+
+test('registration remains pending and never stores admin passwords',async()=>{
+ const registered=await organizations.registerOrganization({
+  name:'New Demo Company',email:'company@example.test',industry:'Technology',adminName:'Taylor Reed',
+  adminEmail:'taylor@example.test',password:'not-retained-password',confirmPassword:'not-retained-password'
+ });
+ assert.equal(registered.status,'Pending');
+ assert.equal(organizations.getOrganizationSession().activeOrganizationId,null);
+ assert.equal(storage.get('teampulse-organization-demo').includes('not-retained-password'),false);
+});
+
+test('status transitions enforce approval and suspension rules',async()=>{
+ const pending=await organizations.getOrganization('gritznova');
+ await organizations.setOrganizationStatus(pending.id,'Suspended');
+ await assert.rejects(organizations.setOrganizationStatus(pending.id,'Rejected'),/Cannot change/);
+ await organizations.setOrganizationStatus(pending.id,'Active');
+ await assert.rejects(organizations.setOrganizationStatus(pending.id,'Pending'),/Cannot change/);
+ await organizations.setOrganizationStatus(pending.id,'Suspended');
+ await organizations.setOrganizationStatus(pending.id,'Active');
+});

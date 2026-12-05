@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+const storage=new Map();
+globalThis.sessionStorage={
+ getItem:key=>storage.get(key)||null,
+ setItem:(key,value)=>storage.set(key,String(value)),
+ removeItem:key=>storage.delete(key)
+};
+
+const demo=await import('../src/data/organizationDemo.js');
+const client=await import('../src/data/client.js');
+
+test('organization registration creates a mock profile without retaining passwords',async()=>{
+ const session=demo.registerDemoOrganization(null,{
+  name:'Northwind Studio',email:'hello@northwind.example',contactPerson:'Sam Lee',
+  contactNumber:'+1 555 0100',industry:'Design',address:'Remote',
+  logo:'data:image/png;base64,AA==',adminName:'Sam Lee',adminEmail:'sam@northwind.example',
+  password:'must-not-be-saved',confirmPassword:'must-not-be-saved'
+ });
+ assert.equal(session.activeOrganizationId,'northwind-studio');
+ const organization=session.organizations.find(item=>item.id===session.activeOrganizationId);
+ assert.equal(organization.logo,'data:image/png;base64,AA==');
+ assert.equal('password' in organization,false);
+ demo.saveDemoSession(session);
+ assert.equal(storage.get(demo.demoSessionStorageKey).includes('must-not-be-saved'),false);
+ demo.activateDemoWorkspace(session);
+ const response=await client.request('bootstrap');
+ assert.equal(response.user.name,'Sam Lee');
+ assert.equal(response.db.projects.length,2);
+ assert.equal(response.db.tasks.length,3);
+});
+
+test('demo workspaces isolate data by organization and restore it when switching back',async()=>{
+ const initial=demo.createDemoSession();
+ const gritznova=demo.selectDemoOrganization(initial,'gritznova');
+ const original=(await client.request('bootstrap')).db;
+ const selectedTask=original.tasks[0];
+ await client.request('taskStatus',{id:selectedTask.id,status:'Completed'});
+ const abc=demo.selectDemoOrganization(gritznova,'abc-technologies');
+ const other=(await client.request('bootstrap')).db;
+ assert.notEqual(other.employees[0].id,original.employees[0].id);
+ assert.notEqual(other.projects[0].name,original.projects[0].name);
+ const back=demo.selectDemoOrganization(abc,'gritznova');
+ const restored=(await client.request('bootstrap')).db;
+ assert.equal(restored.tasks.find(task=>task.id===selectedTask.id).status,'Completed');
+ assert.equal(demo.getDemoWorkspace(back).organization.name,'GRITZNOVA');
+});
+
+test('unsupported demo actions fail explicitly and do not call the real API',async()=>{
+ demo.activateDemoWorkspace(demo.createDemoSession(demo.getSampleOrganizations(),'gritznova'));
+ await assert.rejects(client.request('unknownBackendAction'),/does not support/);
+ demo.deactivateDemoWorkspace();
+});
+
+test('disabling demo mode preserves the normal authenticated API request path',async()=>{
+ demo.deactivateDemoWorkspace();
+ const previousFetch=globalThis.fetch,previousWindow=globalThis.window;
+ let sentBody;
+ globalThis.window={};
+ globalThis.fetch=async(url,options)=>{
+  sentBody={url,body:JSON.parse(options.body)};
+  return {json:async()=>({ok:true,data:{source:'existing-api'}})};
+ };
+ client.setSession('original-session');
+ try{
+  assert.deepEqual(await client.request('bootstrap'),{source:'existing-api'});
+  assert.equal(sentBody.url,'/api/teampulse');
+  assert.equal(sentBody.body.token,'original-session');
+ }finally{
+  client.setSession('');
+  globalThis.fetch=previousFetch;
+  if(previousWindow===undefined)delete globalThis.window;
+  else globalThis.window=previousWindow;
+ }
+});
