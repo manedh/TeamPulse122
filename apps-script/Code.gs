@@ -24,13 +24,80 @@ const SCHEMA = {
  accessEvents:['id','employeeId','action','status','latitude','longitude','accuracy','created'],
  sessions:['id','employeeId','tokenHash','expires','revoked','created']
 };
+const MASTER_SCHEMA_={
+ Organizations:['organizationId','name','email','status','spreadsheetId','timezone','createdAt','updatedAt'],
+ PlatformAdmins:['id','email','passwordHash','status','createdAt','lastLogin']
+};
+const TEST_RESOURCE_ALLOWLIST_PROPERTY_='TEST_RESOURCE_ALLOWLIST';
+const PLATFORM_ADMIN_EMAIL_PROPERTY_='PLATFORM_ADMIN_EMAIL';
+const PLATFORM_ADMIN_PASSWORD_PROPERTY_='PLATFORM_ADMIN_INITIAL_PASSWORD';
 let requestBook_=null;
 let requestRows_=null,notificationActor_=null;
+let requestOrganization_=null;
 const SESSION_IDLE_TIMEOUT_MS=15*60*1000;
 const SESSION_MAX_AGE_MS=8*60*60*1000;
 function invalidateRows_(k){if(requestRows_)delete requestRows_[k];}
 function rows_(k){if(!requestRows_)return rowsUncached_(k);if(!Object.prototype.hasOwnProperty.call(requestRows_,k))requestRows_[k]=rowsUncached_(k);return requestRows_[k].map(row=>({...row}));}
-function spreadsheet_(){if(requestBook_)return requestBook_;const id=PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');require_(typeof id==='string'&&id.trim(),'Set SPREADSHEET_ID in Script Properties before accessing TeamPulse data.');return requestBook_=SpreadsheetApp.openById(id.trim())}
+function spreadsheet_(){if(requestBook_)return requestBook_;const props=PropertiesService.getScriptProperties(),id=requestOrganization_?requestOrganization_.spreadsheetId:props.getProperty('SPREADSHEET_ID');require_(typeof id==='string'&&id.trim(),requestOrganization_?'Organization spreadsheet is not configured.':'Set SPREADSHEET_ID in Script Properties before accessing TeamPulse data.');if(props.getProperty(TEST_RESOURCE_ALLOWLIST_PROPERTY_))require_(testResourceAllowlist_().organizationSpreadsheetIds.includes(id.trim()),'Spreadsheet is not on the TEST allowlist.');return requestBook_=SpreadsheetApp.openById(id.trim())}
+function testResourceAllowlist_(){
+ const raw=PropertiesService.getScriptProperties().getProperty(TEST_RESOURCE_ALLOWLIST_PROPERTY_);require_(raw,'TEST resource allowlist is not configured.');
+ let allowlist;try{allowlist=JSON.parse(raw);}catch{throw Error('TEST resource allowlist is invalid.');}
+ require_(allowlist&&typeof allowlist==='object'&&!Array.isArray(allowlist),'TEST resource allowlist is invalid.');
+ require_(Object.keys(allowlist).sort().join(',')==='masterSpreadsheetId,organizationSpreadsheetIds,scriptId','TEST resource allowlist has unsupported fields.');
+ require_(typeof allowlist.scriptId==='string'&&allowlist.scriptId&&typeof allowlist.masterSpreadsheetId==='string'&&allowlist.masterSpreadsheetId&&Array.isArray(allowlist.organizationSpreadsheetIds),'TEST resource allowlist is incomplete.');
+ require_(typeof ScriptApp!=='undefined'&&typeof ScriptApp.getScriptId==='function'&&ScriptApp.getScriptId()===allowlist.scriptId,'This Apps Script project is not on the TEST allowlist.');
+ const props=PropertiesService.getScriptProperties();require_(props.getProperty('MASTER_SPREADSHEET_ID')===allowlist.masterSpreadsheetId,'Master spreadsheet is not on the TEST allowlist.');
+ require_(allowlist.organizationSpreadsheetIds.every(id=>typeof id==='string'&&id.trim()),'TEST organization spreadsheet allowlist is invalid.');
+ require_(new Set(allowlist.organizationSpreadsheetIds).size===allowlist.organizationSpreadsheetIds.length&&!allowlist.organizationSpreadsheetIds.includes(allowlist.masterSpreadsheetId),'TEST spreadsheet allowlist contains duplicate or overlapping IDs.');
+ return allowlist;
+}
+function masterSpreadsheet_(){const allowlist=testResourceAllowlist_();return SpreadsheetApp.openById(allowlist.masterSpreadsheetId);}
+function masterRows_(sheetName){
+ require_(Object.prototype.hasOwnProperty.call(MASTER_SCHEMA_,sheetName),'Unknown Master sheet.');
+ const sheet=masterSpreadsheet_().getSheetByName(sheetName);require_(sheet,'Master sheet is missing: '+sheetName+'.');
+ const data=sheet.getDataRange().getValues(),headers=MASTER_SCHEMA_[sheetName];
+ require_(JSON.stringify((data[0]||[]).slice(0,headers.length))===JSON.stringify(headers),'Unexpected columns in Master '+sheetName+'.');
+ return data.slice(1).filter(row=>row[0]).map(row=>Object.fromEntries(headers.map((header,index)=>[header,sheetValue_(header,row[index])] )));
+}
+function activeOrganizations_(){return masterRows_('Organizations').filter(row=>String(row.status||'').trim().toLowerCase()==='active').map(row=>({id:String(row.organizationId||'').trim(),spreadsheetId:String(row.spreadsheetId||'').trim()}));}
+function withOrganizationContext_(organization,callback){
+ require_(organization&&typeof organization.id==='string'&&typeof organization.spreadsheetId==='string'&&organization.spreadsheetId,'Invalid organization context.');
+ const props=PropertiesService.getScriptProperties(),raw=props.getProperty(TEST_RESOURCE_ALLOWLIST_PROPERTY_);
+ if(organization.id==='legacy'&&!raw)require_(organization.spreadsheetId===props.getProperty('SPREADSHEET_ID'),'Legacy spreadsheet context mismatch.');
+ else require_(testResourceAllowlist_().organizationSpreadsheetIds.includes(organization.spreadsheetId),'Organization spreadsheet is not on the TEST allowlist.');
+ const previous={book:requestBook_,rows:requestRows_,actor:notificationActor_,organization:requestOrganization_};
+ requestBook_=null;requestRows_={};notificationActor_=null;requestOrganization_=organization;
+ try{return callback();}finally{requestBook_=previous.book;requestRows_=previous.rows;notificationActor_=previous.actor;requestOrganization_=previous.organization;}
+}
+function previewPlatformAdminProvisioning_(){
+ const allowlist=testResourceAllowlist_(),props=PropertiesService.getScriptProperties(),email=email_(props.getProperty(PLATFORM_ADMIN_EMAIL_PROPERTY_)),password=props.getProperty(PLATFORM_ADMIN_PASSWORD_PROPERTY_);
+ password_(password);
+ const sheet=masterSpreadsheet_().getSheetByName('PlatformAdmins');require_(sheet,'PlatformAdmins tab must exist before provisioning.');
+ const headers=MASTER_SCHEMA_.PlatformAdmins,data=sheet.getDataRange().getValues();
+ require_(JSON.stringify((data[0]||[]).slice(0,headers.length))===JSON.stringify(headers),'Unexpected columns in Master PlatformAdmins.');
+ require_(!data.slice(1).some(row=>String(row[1]||'').trim().toLowerCase()===email),'Platform Admin already exists.');
+ return {dryRun:true,scriptId:allowlist.scriptId,masterSpreadsheetId:allowlist.masterSpreadsheetId,targetSheet:'PlatformAdmins',email,columns:headers,plannedWrites:1,plannedSecretDeletion:PLATFORM_ADMIN_PASSWORD_PROPERTY_,passwordIncluded:false};
+}
+// Owner-run once only after a reviewed dry run and separate approval. Reads the temporary Script Property,
+// validates it, stores only a salted bcrypt hash, and removes the secret only after the row is saved.
+function provisionPlatformAdmin_(){
+ const lock=LockService.getScriptLock();lock.waitLock(30000);let password='';
+ try{
+  const allowlist=testResourceAllowlist_(),props=PropertiesService.getScriptProperties();
+  const email=email_(props.getProperty(PLATFORM_ADMIN_EMAIL_PROPERTY_));password=props.getProperty(PLATFORM_ADMIN_PASSWORD_PROPERTY_);
+  password_(password);
+  require_(allowlist.masterSpreadsheetId===props.getProperty('MASTER_SPREADSHEET_ID'),'Master spreadsheet is not on the TEST allowlist.');
+  const book=masterSpreadsheet_();let sheet=book.getSheetByName('PlatformAdmins');
+  require_(sheet,'Create the PlatformAdmins tab from an approved dry run before provisioning.');
+  const headers=MASTER_SCHEMA_.PlatformAdmins,data=sheet.getDataRange().getValues();
+  require_(JSON.stringify((data[0]||[]).slice(0,headers.length))===JSON.stringify(headers),'Unexpected columns in Master PlatformAdmins.');
+  require_(!data.slice(1).some(row=>String(row[1]||'').trim().toLowerCase()===email),'Platform Admin already exists.');
+  const row={id:Utilities.getUuid(),email,passwordHash:hashPassword_(password),status:'Active',createdAt:new Date().toISOString(),lastLogin:''};
+  sheet.appendRow(headers.map(header=>cell_(row[header]??'')));
+  props.deleteProperty(PLATFORM_ADMIN_PASSWORD_PROPERTY_);
+  return {created:true,email};
+ }finally{password='';lock.releaseLock();}
+}
 function setup(){
  const lock=LockService.getScriptLock();lock.waitLock(15000);
  try{
@@ -61,7 +128,7 @@ function setup(){
  }
  }finally{lock.releaseLock();}
 }
-function doGet(){return HtmlService.createHtmlOutputFromFile('Index').setTitle('TeamPulse - Sawai Associates').setFaviconUrl('https://www.sawaiassociates.com/favicon-48.png')}
+function doGet(){return HtmlService.createHtmlOutputFromFile('Index').setTitle('TeamPulse')}
 function rowsUncached_(k){const sheet=spreadsheet_().getSheetByName(k);if(!sheet)throw Error('Run setup() before opening TeamPulse.');if(k==='tasks')return readTasks_(sheet);if(k==='leaves')return readLeaves_(sheet);const data=sheet.getDataRange().getValues();if(k==='attendance'&&JSON.stringify(data[0])===JSON.stringify(SCHEMA.attendance.slice(0,-1))){sheet.getRange(1,SCHEMA.attendance.length,1,1).setValues([['workMode']]);data[0]=SCHEMA.attendance;}if(k==='employees'){const headers=data[0]||[];require_(JSON.stringify(headers.slice(0,8))===JSON.stringify(SCHEMA.employees.slice(0,8)),'Unexpected columns in employees');for(let i=8;i<SCHEMA.employees.length;i++){if(headers[i]===undefined||headers[i]===''){sheet.getRange(1,i+1,1,1).setValues([[SCHEMA.employees[i]]]);headers[i]=SCHEMA.employees[i];}}data[0]=headers;}if(JSON.stringify((data[0]||[]).slice(0,SCHEMA[k].length))!==JSON.stringify(SCHEMA[k]))throw Error('Unexpected columns in '+k);return data.slice(1).filter(r=>r[0]).map(r=>Object.fromEntries(SCHEMA[k].map((h,i)=>[h,sheetValue_(h,r[i])])))}
 function cell_(v){return typeof v==='string'&&/^[=+\-@]/.test(v)?"'"+v:v}
 function appendRaw_(k,r){invalidateRows_(k);if(k==='tasks')return writeTaskRow_(r,false);if(k==='leaves')return writeLeaveRow_(r,false);spreadsheet_().getSheetByName(k).appendRow(SCHEMA[k].map(h=>cell_(r[h]??'')))}
@@ -110,6 +177,8 @@ function leaveReport_(u){
  return {records,employees:reportEmployees,leavePolicy:policy};
 }
 function validate_(k,r,u,excludeId){const required={employees:['name','email','role','department','designation'],projects:['name','department','owner','due','status','description'],tasks:['title','description','assignee','priority','status'],worklogs:['date','summary','hours'],leaves:['type','start','end','reason'],announcements:['title','message']};if(k==='tasks'){r.projectId=r.projectId||'';r.due=r.due||'';r.status=r.status==='Done'?'Completed':r.status||'To do';r.attachments=r.attachments||'[]';}required[k].forEach(f=>require_(String(r[f]??'').trim(),'Missing '+f));Object.entries(r).forEach(([key,value])=>require_(typeof value==='string'&&value.length<=(k==='tasks'&&key==='attachments'?22000:k==='tasks'&&key==='description'?4000:1000),'Invalid field value.'));['date','due','start','end','joiningDate'].filter(f=>r[f]).forEach(f=>require_(/^\d{4}-\d{2}-\d{2}$/.test(r[f])&&!isNaN(Date.parse(r[f]))&&new Date(r[f]).toISOString().slice(0,10)===r[f],'Invalid date.'));if(k==='employees'){require_(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email),'Invalid email.');r.email=r.email.toLowerCase();require_(['Admin','HR','Team Leader','Employee'].includes(r.role),'Invalid role.');require_(!rows_('employees').some(e=>e.email.toLowerCase()===r.email),'Email already exists.');require_(u.role==='Admin'||!['Admin','HR'].includes(r.role),'Only Admin can create privileged accounts.');r.status='Active'}if(k==='projects'){require_(rows_('employees').some(e=>e.id===r.owner&&['Admin','Team Leader'].includes(e.role)),'Invalid project owner.');require_(['Planning','In progress','Completed'].includes(r.status),'Invalid project status.');require_(u.role!=='Team Leader'||r.owner===u.id,'You can only create your own projects.')}if(k==='tasks'){if(r.projectId){const project=rows_('projects').find(project=>project.id===r.projectId);require_(project,'Project not found.');require_(['Admin','HR'].includes(u.role)||project.owner===u.id,'You can only use your own projects.');}require_(rows_('employees').some(employee=>employee.id===r.assignee&&employee.status==='Active'),'Invalid assignee.');require_(['Low','Medium','High','Urgent'].includes(r.priority)&&['To do','In progress','Blocked','In review','Completed'].includes(r.status),'Invalid task values.');r.attachments=validateTaskLinks_(r.attachments);}if(k==='worklogs'){require_(Number(r.hours)>0&&Number(r.hours)<=24,'Hours must be between 0 and 24.');require_(r.date<=Utilities.formatDate(new Date(),'Asia/Kolkata','yyyy-MM-dd'),'Work logs cannot be in the future.');r.employeeId=u.id}if(k==='leaves')validateLeave_(r,u,excludeId);}
+// Risk: ScriptLock is project-wide, so API actions that acquire it serialize traffic across all organizations.
+// Proposed mitigation for a later phase: use per-organization locks and narrow critical sections after auditing shared resources.
 function api(req){requestBook_=null;requestRows_={};notificationActor_=null;const lock=LockService.getScriptLock();try{require_(req&&typeof req.action==='string','Invalid request.');if(!['bootstrap','accessHistory','attendanceSnapshot'].includes(req.action))lock.waitLock(30000);const p=req.payload||{};
  if(req.action==='checkAccount'){limitAuth_('checkAccount');email_(p.email);return {ok:true,data:{continue:true}};}
  if(req.action==='requestPasswordReset')return {ok:true,data:requestPasswordReset_(p)};
@@ -629,18 +698,36 @@ function installNotificationSchedule_(){
 function processNotificationSchedule_(){
  const lock=LockService.getScriptLock();lock.waitLock(30000);requestBook_=null;requestRows_={};notificationActor_=null;
  try{
-  ensureNotificationSheets_();const now=new Date(),day=Utilities.formatDate(now,'Asia/Kolkata','yyyy-MM-dd'),clock=Utilities.formatDate(now,'Asia/Kolkata','HH:mm').split(':').map(Number),minutes=clock[0]*60+clock[1],schedule=reportReminderSchedule_();
-  if(minutes>=schedule.start&&minutes<schedule.end){
-   const policy=leavePolicy_(),leaves=rows_('leaves'),reports=reportRows_('dailyReports'),events=new Set(rows_('notificationEvents').map(e=>e.id));
-   for(const employee of rows_('employees')){
-    const id='reportReminder:'+employee.id+':'+day;
-    if(events.has(id)||!reportExpectedDay_(employee,day,policy,leaves)||reports.some(r=>r.employeeId===employee.id&&r.date===day))continue;
-    const record={id,employeeId:employee.id,date:day};
-    appendRaw_('notificationEvents',{id,collection:'reportReminder',recordId:id,record:JSON.stringify(record),recipients:JSON.stringify([employee.id]),created:now.toISOString(),delivered:''});events.add(id);
+  const props=PropertiesService.getScriptProperties(),raw=props.getProperty(TEST_RESOURCE_ALLOWLIST_PROPERTY_);
+  if(raw){
+   const organizations=activeOrganizations_(),allowlist=testResourceAllowlist_(),failures=[];
+   for(const organization of organizations){
+    try{
+     require_(organization.id&&organization.spreadsheetId,'An Active organization is missing its ID or spreadsheet ID.');
+     require_(allowlist.organizationSpreadsheetIds.includes(organization.spreadsheetId),'Organization spreadsheet is not on the TEST allowlist.');
+     withOrganizationContext_(organization,processNotificationScheduleForCurrentOrganization_);
+    }catch(error){failures.push(organization.id||'unknown');console.error('Scheduled work failed for organization '+(organization.id||'unknown')+'.');}
    }
+   return {organizationsProcessed:organizations.length-failures.length,organizationsFailed:failures};
   }
-  queuePunchReminders_(day,minutes,now);deliverNotifications_();
- }finally{requestBook_=null;requestRows_=null;lock.releaseLock();}
+  // Compatibility path preserves the current single-company deployment until TEST Master configuration is installed.
+  const legacyId=props.getProperty('SPREADSHEET_ID');require_(legacyId,'Set SPREADSHEET_ID before processing scheduled work.');
+  return withOrganizationContext_({id:'legacy',spreadsheetId:legacyId},processNotificationScheduleForCurrentOrganization_);
+ }finally{requestBook_=null;requestRows_=null;notificationActor_=null;requestOrganization_=null;lock.releaseLock();}
+}
+function processNotificationScheduleForCurrentOrganization_(){
+ ensureNotificationSheets_();const now=new Date(),day=Utilities.formatDate(now,'Asia/Kolkata','yyyy-MM-dd'),clock=Utilities.formatDate(now,'Asia/Kolkata','HH:mm').split(':').map(Number),minutes=clock[0]*60+clock[1],schedule=reportReminderSchedule_();
+ if(minutes>=schedule.start&&minutes<schedule.end){
+  const policy=leavePolicy_(),leaves=rows_('leaves'),reports=reportRows_('dailyReports'),events=new Set(rows_('notificationEvents').map(e=>e.id));
+  for(const employee of rows_('employees')){
+   const id='reportReminder:'+employee.id+':'+day;
+   if(events.has(id)||!reportExpectedDay_(employee,day,policy,leaves)||reports.some(r=>r.employeeId===employee.id&&r.date===day))continue;
+   const record={id,employeeId:employee.id,date:day};
+   appendRaw_('notificationEvents',{id,collection:'reportReminder',recordId:id,record:JSON.stringify(record),recipients:JSON.stringify([employee.id]),created:now.toISOString(),delivered:''});events.add(id);
+  }
+ }
+ queuePunchReminders_(day,minutes,now);deliverNotifications_();
+ return {processed:true};
 }
 
 function punchSchedule_(){
