@@ -1,5 +1,14 @@
 # TeamPulse repository safety rules
 
+## Required task workflow
+
+- Never open, print, or edit `.env.local` or any `.env` file.
+- Never touch a live Apps Script project or live spreadsheet. Never push, deploy, or publish.
+- Do not use Google access unless the user approves a TEST step; TEST access must use the TEST-only ID allowlist.
+- Preserve the navy/pink theme, original login layout and “Forgot password?”, and the existing company's data.
+- Never trust an organizationId from the browser. Derive it from the server-side session and fail closed.
+- Commit locally only on `feature/real-multi-org-backend`. After each task run `npm test` and `npm run build`, report exact results, then stop and wait.
+
 ## Scope and source of truth
 
 - Work only in this TeamPulse repository and on the user's current branch. Do not create another branch unless explicitly asked.

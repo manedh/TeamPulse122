@@ -168,11 +168,14 @@ function unknownLogin_(payload){
 }
 const PUBLIC_ORGANIZATION_ACTIONS_=['registerOrganization','verifyOrganizationOtp','resendOrganizationOtp'];
 const PLATFORM_ACTIONS_=['platformLogin','platformSession','platformLogout','listOrganizations','getOrganization','approveOrganization','rejectOrganization','suspendOrganization','activateOrganization','updateOrganizationPlan','listPlatformAudit'];
+const SUPPORTED_ACTIONS_=new Set(['acceptInvitation','accessHistory','assignDepartments','attendance','attendanceSnapshot','bootstrap','cancelInvitation','changePassword','checkAccount','commentDailyReport','create','createAttendance','createGroupLeave','dailyReportHistory','deleteAnnouncement','deleteEmployee','deleteEmployeeAccount','deleteLeave','deleteProject','deleteRecord','editLeave','employeeAccess','employeeDeletionPreview','getInvitation','inviteEmployee','leaveDecision','leaveReport','listInvitations','login','logout','messageSnapshot','notificationDismiss','notificationOpen','notificationRead','notificationSnapshot','rebuildReportSheet','register','registerOrganization','reportSnapshot','requestPasswordReset','resendInvitation','resendOrganizationOtp','resetPassword','saveDailyReport','saveLeavePolicy','sendMessage','sessionActivity','setInitialPassword','taskStatus','updateProfile','updateRecord','updateWorkDetails','verifyOrganizationOtp','verifyPasswordReset',...PLATFORM_ACTIONS_]);
+function unknownActionError_(){const error=new Error('The configured Apps Script backend does not recognise this action. Check the backend URL and deployment version.');error.code='UNKNOWN_ACTION';return error;}
 function api(req){
  requestBook_=null;requestRows_={};notificationActor_=null;requestOrganization_=null;requestProvisioning_=false;let lock=null;
  try{
   require_(req&&typeof req.action==='string','Invalid request.');
   require_(Utilities.newBlob(JSON.stringify(req)).getBytes().length<=32768,'Request exceeds 32 KB. Remove the logo and continue without it.');
+   if(!SUPPORTED_ACTIONS_.has(req.action))throw unknownActionError_();
   const payload=req.payload||{};
   if(PUBLIC_ORGANIZATION_ACTIONS_.includes(req.action)||PLATFORM_ACTIONS_.includes(req.action)){
    lock=LockService.getScriptLock();lock.waitLock(30000);

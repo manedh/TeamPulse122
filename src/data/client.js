@@ -5,6 +5,7 @@ let token=sessionStorage.getItem('teampulse-session')||'';
 const platformSessionKey='teampulse-platform-session';
 let platformToken=sessionStorage.getItem(platformSessionKey)||'';
 let demoRequestHandler=null;
+const publicActions=new Set(['registerOrganization','verifyOrganizationOtp','resendOrganizationOtp','checkAccount','register','login','requestPasswordReset','verifyPasswordReset','resetPassword','getInvitation','acceptInvitation','platformLogin']);
 const platformActions=new Set(['platformLogin','platformSession','platformLogout','listOrganizations','getOrganization','approveOrganization','rejectOrganization','suspendOrganization','activateOrganization','updateOrganizationPlan','listPlatformAudit']);
 export const hasSession=()=>Boolean(token);
 export function setSession(value){token=value||'';if(token)sessionStorage.setItem('teampulse-session',token);else sessionStorage.removeItem('teampulse-session');}
@@ -13,10 +14,10 @@ export function setPlatformSession(value){platformToken=value||'';if(platformTok
 export function setDemoRequestHandler(handler){demoRequestHandler=handler;}
 export async function request(action,payload={}){
  if(demoRequestHandler)return demoRequestHandler(action,payload);
- const isPlatform=platformActions.has(action),body={action,payload,token:isPlatform?'':token,...(isPlatform?{platformToken}: {})};
+ const isPlatform=platformActions.has(action),isPublic=publicActions.has(action),body={action,payload,...(isPublic?{}:{token:isPlatform?'':token}),...(isPlatform&&!isPublic?{platformToken}: {})};
  if(new TextEncoder().encode(JSON.stringify(body)).length>28*1024)throw new Error('This request is too large. Remove the logo and submit again without it.');
  let response;
  if(window.google?.script?.run){response=await new Promise((resolve,reject)=>window.google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(body));}
  else{let r;try{r=await fetch('/api/teampulse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(60000)});response=await r.json();}catch{throw new Error('Cannot connect to TeamPulse. Please try again.');}}
- if(!response.ok){const e=new Error(response.error==='Unknown action.'?'The Apps Script backend does not support this action yet. Update the Apps Script source before using it.':response.error||'Unable to complete request.');e.code=response.code;if(e.code==='UNAUTHENTICATED'){if(isPlatform)setPlatformSession('');else setSession('');}throw e;}return response.data;
+ if(!response.ok){const e=new Error(response.code==='UNKNOWN_ACTION'?'The configured Apps Script backend does not recognise this action. Check the backend URL and deployment version.':response.error||'Unable to complete request.');e.code=response.code;if(e.code==='UNAUTHENTICATED'){if(isPlatform)setPlatformSession('');else if(!isPublic)setSession('');}throw e;}return response.data;
 }

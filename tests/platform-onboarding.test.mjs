@@ -38,6 +38,21 @@ test('public registration validates fields, keeps OTP and password private, and 
  assert.equal(b.masterSheets.OrgUsers.length,6);
 });
 
+test('public registration ignores expired tenant and platform session tokens',()=>{
+ const b=backend();b.ctx.setupMaster();
+ const base={name:'New Example Co',industry:'Technology',size:'11-50',email:'company@example.test',phone:'+1 555 555 0100',address:'10 Main Street',country:'India',timezone:'Asia/Kolkata',adminName:'Taylor Admin',adminDesignation:'Director',password:'registration-pass-1',confirmPassword:'registration-pass-1',termsAccepted:true};
+ for(const [index,session] of ['tenant','platform'].entries()){
+  const payload={...base,email:`company${index}@example.test`,adminEmail:`owner${index}@example.test`};
+  const sent=b.ctx.api({action:'registerOrganization',payload,...(session==='tenant'?{token:'expired-tenant-token-'+ 'x'.repeat(40)}:{platformToken:'expired-platform-token-'+ 'y'.repeat(40)})});
+  assert.equal(sent.ok,true,sent.error);
+ }
+ assert.equal(b.masterSheets.Organizations.length,2);
+ assert.equal(b.masterSheets.RegistrationRecords.length,3);
+ const unknown=b.call('unknownBackendAction',{},'expired-tenant-token-'+ 'z'.repeat(40));
+ assert.equal(unknown.code,'UNKNOWN_ACTION');
+ assert.match(unknown.error,/Check the backend URL and deployment version/);
+});
+
 test('email verification expires, caps attempts, and resend is rate limited',()=>{
  const expired=backend();expired.ctx.setupMaster();register(expired);const row=expired.masterSheets.RegistrationRecords[1];row[16]='2000-01-01T00:00:00.000Z';
  assert.match(expired.call('verifyOrganizationOtp',{email:'owner@example.test',otp:otpFrom(expired)},'').error,/invalid or expired/);

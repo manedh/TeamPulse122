@@ -88,10 +88,33 @@ test('disabling demo mode preserves the normal authenticated API request path',a
   assert.deepEqual(await client.request('bootstrap'),{source:'existing-api'});
   assert.equal(sentBody.url,'/api/teampulse');
   assert.equal(sentBody.body.token,'original-session');
+  for(const action of ['registerOrganization','verifyOrganizationOtp','resendOrganizationOtp','checkAccount','register','login','requestPasswordReset','verifyPasswordReset','resetPassword','getInvitation','acceptInvitation','platformLogin']){
+   await client.request(action,{});assert.equal(sentBody.body.action,action);assert.equal('token' in sentBody.body,false);assert.equal('platformToken' in sentBody.body,false);
+  }
  }finally{
   client.setSession('');
   globalThis.fetch=previousFetch;
   if(previousWindow===undefined)delete globalThis.window;
   else globalThis.window=previousWindow;
  }
+});
+
+test('unknown backend actions return the configured backend guidance',async()=>{
+ demo.deactivateDemoWorkspace();
+ const previousFetch=globalThis.fetch,previousWindow=globalThis.window;
+ globalThis.window={};globalThis.fetch=async()=>({json:async()=>({ok:false,code:'UNKNOWN_ACTION',error:'The configured Apps Script backend does not recognise this action. Check the backend URL and deployment version.'})});
+ try{await assert.rejects(client.request('unknownBackendAction'),/Check the backend URL and deployment version/);}
+ finally{globalThis.fetch=previousFetch;if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;}
+});
+
+test('unauthenticated responses clear only the matching session type',async()=>{
+ const previousFetch=globalThis.fetch,previousWindow=globalThis.window;
+ globalThis.window={};globalThis.fetch=async()=>({json:async()=>({ok:false,code:'UNAUTHENTICATED',error:'Your session has expired. Please log in again.'})});
+ client.setSession('tenant-session');client.setPlatformSession('platform-session');
+ try{
+  await assert.rejects(client.request('platformSession'),/session has expired/);
+  assert.equal(client.hasPlatformSession(),false);assert.equal(client.hasSession(),true);
+  await assert.rejects(client.request('bootstrap'),/session has expired/);
+  assert.equal(client.hasSession(),false);
+ }finally{client.setSession('');client.setPlatformSession('');globalThis.fetch=previousFetch;if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;}
 });
