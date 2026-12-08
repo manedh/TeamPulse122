@@ -24,81 +24,27 @@ const SCHEMA = {
  accessEvents:['id','employeeId','action','status','latitude','longitude','accuracy','created'],
  sessions:['id','employeeId','tokenHash','expires','revoked','created']
 };
-const MASTER_SCHEMA_={
- Organizations:['organizationId','name','email','status','spreadsheetId','timezone','createdAt','updatedAt'],
- PlatformAdmins:['id','email','passwordHash','status','createdAt','lastLogin']
-};
-const TEST_RESOURCE_ALLOWLIST_PROPERTY_='TEST_RESOURCE_ALLOWLIST';
-const PLATFORM_ADMIN_EMAIL_PROPERTY_='PLATFORM_ADMIN_EMAIL';
-const PLATFORM_ADMIN_PASSWORD_PROPERTY_='PLATFORM_ADMIN_INITIAL_PASSWORD';
 let requestBook_=null;
 let requestRows_=null,notificationActor_=null;
 let requestOrganization_=null;
 const SESSION_IDLE_TIMEOUT_MS=15*60*1000;
 const SESSION_MAX_AGE_MS=8*60*60*1000;
-function invalidateRows_(k){if(requestRows_)delete requestRows_[k];}
-function rows_(k){if(!requestRows_)return rowsUncached_(k);if(!Object.prototype.hasOwnProperty.call(requestRows_,k))requestRows_[k]=rowsUncached_(k);return requestRows_[k].map(row=>({...row}));}
-function spreadsheet_(){if(requestBook_)return requestBook_;const props=PropertiesService.getScriptProperties(),id=requestOrganization_?requestOrganization_.spreadsheetId:props.getProperty('SPREADSHEET_ID');require_(typeof id==='string'&&id.trim(),requestOrganization_?'Organization spreadsheet is not configured.':'Set SPREADSHEET_ID in Script Properties before accessing TeamPulse data.');if(props.getProperty(TEST_RESOURCE_ALLOWLIST_PROPERTY_))require_(testResourceAllowlist_().organizationSpreadsheetIds.includes(id.trim()),'Spreadsheet is not on the TEST allowlist.');return requestBook_=SpreadsheetApp.openById(id.trim())}
-function testResourceAllowlist_(){
- const raw=PropertiesService.getScriptProperties().getProperty(TEST_RESOURCE_ALLOWLIST_PROPERTY_);require_(raw,'TEST resource allowlist is not configured.');
- let allowlist;try{allowlist=JSON.parse(raw);}catch{throw Error('TEST resource allowlist is invalid.');}
- require_(allowlist&&typeof allowlist==='object'&&!Array.isArray(allowlist),'TEST resource allowlist is invalid.');
- require_(Object.keys(allowlist).sort().join(',')==='masterSpreadsheetId,organizationSpreadsheetIds,scriptId','TEST resource allowlist has unsupported fields.');
- require_(typeof allowlist.scriptId==='string'&&allowlist.scriptId&&typeof allowlist.masterSpreadsheetId==='string'&&allowlist.masterSpreadsheetId&&Array.isArray(allowlist.organizationSpreadsheetIds),'TEST resource allowlist is incomplete.');
- require_(typeof ScriptApp!=='undefined'&&typeof ScriptApp.getScriptId==='function'&&ScriptApp.getScriptId()===allowlist.scriptId,'This Apps Script project is not on the TEST allowlist.');
- const props=PropertiesService.getScriptProperties();require_(props.getProperty('MASTER_SPREADSHEET_ID')===allowlist.masterSpreadsheetId,'Master spreadsheet is not on the TEST allowlist.');
- require_(allowlist.organizationSpreadsheetIds.every(id=>typeof id==='string'&&id.trim()),'TEST organization spreadsheet allowlist is invalid.');
- require_(new Set(allowlist.organizationSpreadsheetIds).size===allowlist.organizationSpreadsheetIds.length&&!allowlist.organizationSpreadsheetIds.includes(allowlist.masterSpreadsheetId),'TEST spreadsheet allowlist contains duplicate or overlapping IDs.');
- return allowlist;
-}
-function masterSpreadsheet_(){const allowlist=testResourceAllowlist_();return SpreadsheetApp.openById(allowlist.masterSpreadsheetId);}
-function masterRows_(sheetName){
- require_(Object.prototype.hasOwnProperty.call(MASTER_SCHEMA_,sheetName),'Unknown Master sheet.');
- const sheet=masterSpreadsheet_().getSheetByName(sheetName);require_(sheet,'Master sheet is missing: '+sheetName+'.');
- const data=sheet.getDataRange().getValues(),headers=MASTER_SCHEMA_[sheetName];
- require_(JSON.stringify((data[0]||[]).slice(0,headers.length))===JSON.stringify(headers),'Unexpected columns in Master '+sheetName+'.');
- return data.slice(1).filter(row=>row[0]).map(row=>Object.fromEntries(headers.map((header,index)=>[header,sheetValue_(header,row[index])] )));
-}
-function activeOrganizations_(){return masterRows_('Organizations').filter(row=>String(row.status||'').trim().toLowerCase()==='active').map(row=>({id:String(row.organizationId||'').trim(),spreadsheetId:String(row.spreadsheetId||'').trim()}));}
+function invalidateRows_(k){if(requestRows_&&requestOrganization_)delete requestRows_[requestOrganization_.id+':'+k];}
+function rows_(k){if(!requestRows_)return rowsUncached_(k);require_(requestOrganization_&&requestOrganization_.id,'Organization context is missing.');const cacheKey=requestOrganization_.id+':'+k;if(!Object.prototype.hasOwnProperty.call(requestRows_,cacheKey))requestRows_[cacheKey]=rowsUncached_(k);return requestRows_[cacheKey].map(row=>({...row}));}
+function spreadsheet_(){require_(requestOrganization_&&requestOrganization_.id&&requestOrganization_.spreadsheetId,'Organization context is missing.');if(requestBook_)return requestBook_;const organization=activeOrganizationById_(requestOrganization_.id);require_(organization.spreadsheetId===requestOrganization_.spreadsheetId,'Organization context does not match the Master registry.');return requestBook_=SpreadsheetApp.openById(organization.spreadsheetId)}
 function withOrganizationContext_(organization,callback){
  require_(organization&&typeof organization.id==='string'&&typeof organization.spreadsheetId==='string'&&organization.spreadsheetId,'Invalid organization context.');
- const props=PropertiesService.getScriptProperties(),raw=props.getProperty(TEST_RESOURCE_ALLOWLIST_PROPERTY_);
- if(organization.id==='legacy'&&!raw)require_(organization.spreadsheetId===props.getProperty('SPREADSHEET_ID'),'Legacy spreadsheet context mismatch.');
- else require_(testResourceAllowlist_().organizationSpreadsheetIds.includes(organization.spreadsheetId),'Organization spreadsheet is not on the TEST allowlist.');
+ const trusted=activeOrganizationById_(organization.id);require_(trusted.spreadsheetId===organization.spreadsheetId,'Organization context does not match the Master registry.');
  const previous={book:requestBook_,rows:requestRows_,actor:notificationActor_,organization:requestOrganization_};
  requestBook_=null;requestRows_={};notificationActor_=null;requestOrganization_=organization;
  try{return callback();}finally{requestBook_=previous.book;requestRows_=previous.rows;notificationActor_=previous.actor;requestOrganization_=previous.organization;}
 }
-function previewPlatformAdminProvisioning_(){
- const allowlist=testResourceAllowlist_(),props=PropertiesService.getScriptProperties(),email=email_(props.getProperty(PLATFORM_ADMIN_EMAIL_PROPERTY_)),password=props.getProperty(PLATFORM_ADMIN_PASSWORD_PROPERTY_);
- password_(password);
- const sheet=masterSpreadsheet_().getSheetByName('PlatformAdmins');require_(sheet,'PlatformAdmins tab must exist before provisioning.');
- const headers=MASTER_SCHEMA_.PlatformAdmins,data=sheet.getDataRange().getValues();
- require_(JSON.stringify((data[0]||[]).slice(0,headers.length))===JSON.stringify(headers),'Unexpected columns in Master PlatformAdmins.');
- require_(!data.slice(1).some(row=>String(row[1]||'').trim().toLowerCase()===email),'Platform Admin already exists.');
- return {dryRun:true,scriptId:allowlist.scriptId,masterSpreadsheetId:allowlist.masterSpreadsheetId,targetSheet:'PlatformAdmins',email,columns:headers,plannedWrites:1,plannedSecretDeletion:PLATFORM_ADMIN_PASSWORD_PROPERTY_,passwordIncluded:false};
-}
-// Owner-run once only after a reviewed dry run and separate approval. Reads the temporary Script Property,
-// validates it, stores only a salted bcrypt hash, and removes the secret only after the row is saved.
-function provisionPlatformAdmin_(){
- const lock=LockService.getScriptLock();lock.waitLock(30000);let password='';
- try{
-  const allowlist=testResourceAllowlist_(),props=PropertiesService.getScriptProperties();
-  const email=email_(props.getProperty(PLATFORM_ADMIN_EMAIL_PROPERTY_));password=props.getProperty(PLATFORM_ADMIN_PASSWORD_PROPERTY_);
-  password_(password);
-  require_(allowlist.masterSpreadsheetId===props.getProperty('MASTER_SPREADSHEET_ID'),'Master spreadsheet is not on the TEST allowlist.');
-  const book=masterSpreadsheet_();let sheet=book.getSheetByName('PlatformAdmins');
-  require_(sheet,'Create the PlatformAdmins tab from an approved dry run before provisioning.');
-  const headers=MASTER_SCHEMA_.PlatformAdmins,data=sheet.getDataRange().getValues();
-  require_(JSON.stringify((data[0]||[]).slice(0,headers.length))===JSON.stringify(headers),'Unexpected columns in Master PlatformAdmins.');
-  require_(!data.slice(1).some(row=>String(row[1]||'').trim().toLowerCase()===email),'Platform Admin already exists.');
-  const row={id:Utilities.getUuid(),email,passwordHash:hashPassword_(password),status:'Active',createdAt:new Date().toISOString(),lastLogin:''};
-  sheet.appendRow(headers.map(header=>cell_(row[header]??'')));
-  props.deleteProperty(PLATFORM_ADMIN_PASSWORD_PROPERTY_);
-  return {created:true,email};
- }finally{password='';lock.releaseLock();}
-}
 function setup(){
+ const email=email_(PropertiesService.getScriptProperties().getProperty('ADMIN_EMAIL')),organization=organizationForEmail_(email);
+ require_(organization,'Migrate the existing company or register this Admin email before running setup().');
+ return withOrganizationContext_(organization,setupForCurrentOrganization_);
+}
+function setupForCurrentOrganization_(){
  const lock=LockService.getScriptLock();lock.waitLock(15000);
  try{
  const props=PropertiesService.getScriptProperties();require_(props.getProperty('ADMIN_EMAIL'),'Set ADMIN_EMAIL in Script Properties before setup.');const email=email_(props.getProperty('ADMIN_EMAIL'));const book=spreadsheet_();
@@ -144,7 +90,7 @@ function touchSession_(token){
  if(typeof token!=='string'||token.length<40||token.length>200)throw authError_();
  const now=Date.now(),session=rows_('sessions').find(x=>x.tokenHash===digest_(token)&&!x.revoked&&Date.parse(x.expires)>now&&Number.isFinite(Date.parse(x.created))&&Date.parse(x.created)+SESSION_MAX_AGE_MS>now);
  if(!session)throw authError_();
- session.expires=new Date(Math.min(now+SESSION_IDLE_TIMEOUT_MS,Date.parse(session.created)+SESSION_MAX_AGE_MS)).toISOString();update_('sessions',session);
+ session.expires=new Date(Math.min(now+SESSION_IDLE_TIMEOUT_MS,Date.parse(session.created)+SESSION_MAX_AGE_MS)).toISOString();update_('sessions',session);refreshTenantSession_(session.tokenHash,session.expires);
 }
 
 // Public team summary: never exposes sessions, contact details, locations or raw punches.
@@ -177,9 +123,43 @@ function leaveReport_(u){
  return {records,employees:reportEmployees,leavePolicy:policy};
 }
 function validate_(k,r,u,excludeId){const required={employees:['name','email','role','department','designation'],projects:['name','department','owner','due','status','description'],tasks:['title','description','assignee','priority','status'],worklogs:['date','summary','hours'],leaves:['type','start','end','reason'],announcements:['title','message']};if(k==='tasks'){r.projectId=r.projectId||'';r.due=r.due||'';r.status=r.status==='Done'?'Completed':r.status||'To do';r.attachments=r.attachments||'[]';}required[k].forEach(f=>require_(String(r[f]??'').trim(),'Missing '+f));Object.entries(r).forEach(([key,value])=>require_(typeof value==='string'&&value.length<=(k==='tasks'&&key==='attachments'?22000:k==='tasks'&&key==='description'?4000:1000),'Invalid field value.'));['date','due','start','end','joiningDate'].filter(f=>r[f]).forEach(f=>require_(/^\d{4}-\d{2}-\d{2}$/.test(r[f])&&!isNaN(Date.parse(r[f]))&&new Date(r[f]).toISOString().slice(0,10)===r[f],'Invalid date.'));if(k==='employees'){require_(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email),'Invalid email.');r.email=r.email.toLowerCase();require_(['Admin','HR','Team Leader','Employee'].includes(r.role),'Invalid role.');require_(!rows_('employees').some(e=>e.email.toLowerCase()===r.email),'Email already exists.');require_(u.role==='Admin'||!['Admin','HR'].includes(r.role),'Only Admin can create privileged accounts.');r.status='Active'}if(k==='projects'){require_(rows_('employees').some(e=>e.id===r.owner&&['Admin','Team Leader'].includes(e.role)),'Invalid project owner.');require_(['Planning','In progress','Completed'].includes(r.status),'Invalid project status.');require_(u.role!=='Team Leader'||r.owner===u.id,'You can only create your own projects.')}if(k==='tasks'){if(r.projectId){const project=rows_('projects').find(project=>project.id===r.projectId);require_(project,'Project not found.');require_(['Admin','HR'].includes(u.role)||project.owner===u.id,'You can only use your own projects.');}require_(rows_('employees').some(employee=>employee.id===r.assignee&&employee.status==='Active'),'Invalid assignee.');require_(['Low','Medium','High','Urgent'].includes(r.priority)&&['To do','In progress','Blocked','In review','Completed'].includes(r.status),'Invalid task values.');r.attachments=validateTaskLinks_(r.attachments);}if(k==='worklogs'){require_(Number(r.hours)>0&&Number(r.hours)<=24,'Hours must be between 0 and 24.');require_(r.date<=Utilities.formatDate(new Date(),'Asia/Kolkata','yyyy-MM-dd'),'Work logs cannot be in the future.');r.employeeId=u.id}if(k==='leaves')validateLeave_(r,u,excludeId);}
-// Risk: ScriptLock is project-wide, so API actions that acquire it serialize traffic across all organizations.
-// Proposed mitigation for a later phase: use per-organization locks and narrow critical sections after auditing shared resources.
-function api(req){requestBook_=null;requestRows_={};notificationActor_=null;const lock=LockService.getScriptLock();try{require_(req&&typeof req.action==='string','Invalid request.');if(!['bootstrap','accessHistory','attendanceSnapshot'].includes(req.action))lock.waitLock(30000);const p=req.payload||{};
+// Risk: ScriptLock is project-wide, so API actions that acquire it serialize requests across every organization.
+function resolvePublicTokenOrganization_(req) {
+ const token=String(req.payload&&(req.payload.token||req.payload.resetAuthorization)||'');require_(token.length>=40&&token.length<=200,'Invalid invitation.');
+ const wanted=digest_(token),organizations=activeOrganizations_(),matches=[];
+ organizations.forEach(organization=>withOrganizationContext_(organization,()=>{
+  if(req.action==='getInvitation'||req.action==='acceptInvitation'){
+   if(rows_('invitations').some(row=>row.status==='Invited'&&row.tokenHash===wanted))matches.push(organization.id);
+  } else {
+   const secret=resetConfig_(),hash=recoveryHash_('reset authorization',token,secret);
+   if(rows_('passwordResets').some(row=>row.resetAuthHash===hash&&!row.resetAuthUsedAt&&Date.parse(row.resetAuthExpires)>Date.now()))matches.push(organization.id);
+  }
+ }));
+ if(matches.length!==1){if(req.action==='getInvitation'||req.action==='acceptInvitation')throw invitationError_();throw resetOtpError_();}return activeOrganizationById_(matches[0]);
+}
+function resolveOrganizationForRequest_(req) {
+ const emailActions=['checkAccount','register','login','requestPasswordReset','verifyPasswordReset'];
+ if(emailActions.includes(req.action)){
+  const organization=organizationForEmail_(req.payload&&req.payload.email);
+  if(organization||!['checkAccount','register'].includes(req.action))return organization;
+  const active=activeOrganizations_();require_(active.length===1,'Organization context is missing.');return active[0];
+ }
+ if(['getInvitation','acceptInvitation','resetPassword'].includes(req.action))return resolvePublicTokenOrganization_(req);
+ return organizationForSession_(req.token);
+}
+function unknownPasswordResetRequest_(payload){
+ const started=Date.now(),message=resetRequestMessage_;
+ try{require_(payload&&typeof payload==='object'&&!Array.isArray(payload)&&Object.keys(payload).every(key=>key==='email'),'Invalid reset request.');const email=email_(payload.email),now=Date.now();resetConfig_();resetBucket_('RESET_REQUEST_GLOBAL',20,900000,now);resetBucket_('RESET_EMAIL_'+digest_(email),5,3600000,now);return {ok:true,data:{message}};}
+ catch(error){return {ok:false,code:error.code,error:error.message||'Unable to complete request.'};}
+ finally{const remaining=2500-(Date.now()-started);if(remaining>0)Utilities.sleep(remaining);}
+}
+function unknownLogin_(payload){
+ limitAuth_('login');email_(payload&&payload.email);require_(payload&&typeof payload.password==='string'&&payload.password.length>0&&!bcrypt.truncates(payload.password),'Enter your password.');
+ bcrypt.compareSync(payload.password,'$2b$12$LQv3c1yqBWVHxkd0LHAkCOYHVEfFQRH7V6M4K8E9Q0fR4/46.dJLS');throw Error('Email or password is incorrect.');
+}
+function api(req){requestBook_=null;requestRows_={};notificationActor_=null;requestOrganization_=null;try{require_(req&&typeof req.action==='string','Invalid request.');const organization=resolveOrganizationForRequest_(req);if(!organization&&req.action==='requestPasswordReset')return unknownPasswordResetRequest_(req.payload||{});if(!organization&&req.action==='verifyPasswordReset')throw resetOtpError_();if(!organization&&req.action==='login')unknownLogin_(req.payload||{});require_(organization,'Organization context is missing.');return withOrganizationContext_(organization,()=>apiScoped_(req));}catch(error){console.error('TeamPulse API request failed.');return {ok:false,code:error.code,error:error.message||'Unable to complete request.'};}finally{requestBook_=null;requestRows_=null;notificationActor_=null;requestOrganization_=null;}}
+// API actions acquire a project-wide ScriptLock; requests across all organizations are serialized.
+function apiScoped_(req){requestBook_=null;requestRows_={};notificationActor_=null;const lock=LockService.getScriptLock();try{require_(req&&typeof req.action==='string','Invalid request.');if(!['bootstrap','accessHistory','attendanceSnapshot'].includes(req.action))lock.waitLock(30000);const p=req.payload||{};
  if(req.action==='checkAccount'){limitAuth_('checkAccount');email_(p.email);return {ok:true,data:{continue:true}};}
  if(req.action==='requestPasswordReset')return {ok:true,data:requestPasswordReset_(p)};
  if(req.action==='verifyPasswordReset')return {ok:true,data:verifyPasswordReset_(p)};
@@ -196,7 +176,7 @@ function api(req){requestBook_=null;requestRows_={};notificationActor_=null;cons
  if(['notificationSnapshot','notificationRead','notificationDismiss','notificationOpen'].includes(req.action))return {ok:true,data:notificationsAction_(u,req.action,p)};
  if(['reportSnapshot','saveDailyReport','commentDailyReport','dailyReportHistory','rebuildReportSheet'].includes(req.action))return {ok:true,data:dailyReportsAction_(u,req.action,p)};
  if(req.action==='leaveReport')return {ok:true,data:leaveReport_(u)};
- if(req.action==='logout'){rows_('sessions').filter(x=>x.tokenHash===digest_(req.token)).forEach(x=>{x.revoked=new Date().toISOString();update_('sessions',x);});audit_(u.id,'logout',u.id);return {ok:true,data:{}};}
+ if(req.action==='logout'){rows_('sessions').filter(x=>x.tokenHash===digest_(req.token)).forEach(x=>{x.revoked=new Date().toISOString();update_('sessions',x);expireTenantSession_(x.tokenHash);});audit_(u.id,'logout',u.id);return {ok:true,data:{}};}
  if(req.action==='setInitialPassword'){setInitialPassword_(u,p);return {ok:true,data:{}};}
  if(['messageSnapshot','sendMessage'].includes(req.action))return {ok:true,data:messagesAction_(u,req.action,p)};
  if(req.action==='attendanceSnapshot')return {ok:true,data:attendanceSnapshot_(u)};
@@ -231,7 +211,7 @@ function api(req){requestBook_=null;requestRows_={};notificationActor_=null;cons
  require_(u.role==='Admin'||(!['Admin','HR'].includes(e.role)&&!['Admin','HR'].includes(p.role)),'Only Admin can change privileged access.');
  require_(e.role!=='Admin'||(p.role==='Admin'&&p.status==='Active')||rows_('employees').some(x=>x.id!==e.id&&x.role==='Admin'&&x.status==='Active'),'Keep at least one active Admin.');
  e.role=p.role;e.status=p.status;update_('employees',e);if(e.status!=='Active')revokeSessions_(e.id);target=e.id;
- }else if(req.action==='deleteEmployee'){require_(admin,'Only Admin and HR can delete employees.');const employee=rows_('employees').find(e=>e.id===p.id&&e.status!=='Deleted');require_(employee,'Employee not found.');require_(employee.id!==u.id,'You cannot delete your own account.');require_(u.role==='Admin'||!['Admin','HR'].includes(employee.role),'Only Admin can delete privileged accounts.');require_(employee.role!=='Admin'||rows_('employees').some(e=>e.id!==employee.id&&e.role==='Admin'&&e.status==='Active'),'Keep at least one active Admin.');revokeSessions_(employee.id);employee.status='Deleted';update_('employees',employee);target=employee.id}else if(req.action==='deleteProject'){require_(admin,'Only Admin and HR can delete projects.');require_(typeof p.id==='string'&&p.id.length>0,'Project ID is required.');require_(rows_('projects').some(project=>project.id===p.id),'Project not found.');const linked=new Set(rows_('tasks').filter(task=>task.projectId===p.id).map(task=>task.id));const taskSheet=spreadsheet_().getSheetByName('tasks');const taskIds=taskSheet.getRange(1,1,taskSheet.getLastRow(),1).getValues();for(let index=taskIds.length-1;index>0;index--)if(linked.has(taskIds[index][0]))taskSheet.deleteRow(index+1);const sheet=spreadsheet_().getSheetByName('projects');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===p.id);require_(index>0,'Project not found.');sheet.deleteRow(index+1);target=p.id}else if(req.action==='deleteAnnouncement'){require_(admin,'Only Admin and HR can delete announcements.');require_(typeof p.id==='string'&&p.id.length>0,'Announcement ID is required.');require_(rows_('announcements').some(a=>a.id===p.id),'Announcement not found.');const sheet=spreadsheet_().getSheetByName('announcements');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===p.id);require_(index>0,'Announcement not found.');sheet.deleteRow(index+1);target=p.id}else if(req.action==='create'){const k=p.collection;require_(['employees','projects','tasks','worklogs','leaves','announcements'].includes(k),'Unknown collection.');require_(['employees','announcements'].includes(k)?admin:['projects','tasks'].includes(k)?lead:true);require_(p.record&&typeof p.record==='object','Invalid record.');const r={};SCHEMA[k].filter(f=>!['id','created','employeeId','reviewer','managerId','totalDays','approverId','rejectionReason','groupId','submittedBy'].includes(f)).forEach(f=>{if(p.record[f]!==undefined)r[f]=p.record[f]});validate_(k,r,u);r.id=Utilities.getUuid();r.created=new Date().toISOString();if(k==='tasks')r.managerId=u.id;append_(k,r);if(k==='leaves')notifyLeaveAdmins_(u,r);target=r.id}else if(req.action==='taskStatus'){const t=rows_('tasks').find(t=>t.id===p.id);require_(t,'Task not found.');require_(t.assignee===u.id||canManageTask_(u,t));const status=p.status==='Done'?'Completed':p.status;require_(['To do','In progress','Blocked','In review','Completed'].includes(status),'Invalid status.');t.status=status;update_('tasks',t);target=t.id}else if(['editLeave','deleteLeave'].includes(req.action)){
+ }else if(req.action==='deleteEmployee'){require_(admin,'Only Admin and HR can delete employees.');const employee=rows_('employees').find(e=>e.id===p.id&&e.status!=='Deleted');require_(employee,'Employee not found.');require_(employee.id!==u.id,'You cannot delete your own account.');require_(u.role==='Admin'||!['Admin','HR'].includes(employee.role),'Only Admin can delete privileged accounts.');require_(employee.role!=='Admin'||rows_('employees').some(e=>e.id!==employee.id&&e.role==='Admin'&&e.status==='Active'),'Keep at least one active Admin.');revokeSessions_(employee.id);employee.status='Deleted';update_('employees',employee);target=employee.id}else if(req.action==='deleteProject'){require_(admin,'Only Admin and HR can delete projects.');require_(typeof p.id==='string'&&p.id.length>0,'Project ID is required.');require_(rows_('projects').some(project=>project.id===p.id),'Project not found.');const linked=new Set(rows_('tasks').filter(task=>task.projectId===p.id).map(task=>task.id));const taskSheet=spreadsheet_().getSheetByName('tasks');const taskIds=taskSheet.getRange(1,1,taskSheet.getLastRow(),1).getValues();for(let index=taskIds.length-1;index>0;index--)if(linked.has(taskIds[index][0]))taskSheet.deleteRow(index+1);const sheet=spreadsheet_().getSheetByName('projects');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===p.id);require_(index>0,'Project not found.');sheet.deleteRow(index+1);target=p.id}else if(req.action==='deleteAnnouncement'){require_(admin,'Only Admin and HR can delete announcements.');require_(typeof p.id==='string'&&p.id.length>0,'Announcement ID is required.');require_(rows_('announcements').some(a=>a.id===p.id),'Announcement not found.');const sheet=spreadsheet_().getSheetByName('announcements');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===p.id);require_(index>0,'Announcement not found.');sheet.deleteRow(index+1);target=p.id}else if(req.action==='create'){const k=p.collection;require_(['employees','projects','tasks','worklogs','leaves','announcements'].includes(k),'Unknown collection.');require_(['employees','announcements'].includes(k)?admin:['projects','tasks'].includes(k)?lead:true);require_(p.record&&typeof p.record==='object','Invalid record.');const r={};SCHEMA[k].filter(f=>!['id','created','employeeId','reviewer','managerId','totalDays','approverId','rejectionReason','groupId','submittedBy'].includes(f)).forEach(f=>{if(p.record[f]!==undefined)r[f]=p.record[f]});validate_(k,r,u);r.id=Utilities.getUuid();r.created=new Date().toISOString();if(k==='tasks')r.managerId=u.id;if(k==='employees')ensureOrganizationUser_(r.email,requestOrganization_.id);append_(k,r);if(k==='leaves')notifyLeaveAdmins_(u,r);target=r.id}else if(req.action==='taskStatus'){const t=rows_('tasks').find(t=>t.id===p.id);require_(t,'Task not found.');require_(t.assignee===u.id||canManageTask_(u,t));const status=p.status==='Done'?'Completed':p.status;require_(['To do','In progress','Blocked','In review','Completed'].includes(status),'Invalid status.');t.status=status;update_('tasks',t);target=t.id}else if(['editLeave','deleteLeave'].includes(req.action)){
  const leave=rows_('leaves').find(row=>row.id===p.id);require_(leave,'Leave request not found.');require_(leave.employeeId===u.id,'You can only change your own leave requests.');require_(leave.status==='Pending','Only pending leave requests can be edited or deleted.');
  if(req.action==='editLeave'){require_(p.record&&typeof p.record==='object','Invalid leave details.');require_(Object.keys(p.record).every(key=>['type','start','end','reason','duration','half'].includes(key)),'Only leave details can be edited.');const record={type:p.record.type,start:p.record.start,end:p.record.end,reason:p.record.reason,duration:p.record.duration||'Full day',half:p.record.half||''};validate_('leaves',record,u,leave.id);update_('leaves',{...leave,...record});}
  else{const sheet=spreadsheet_().getSheetByName('leaves');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===leave.id);require_(index>0,'Leave request not found.');sheet.deleteRow(index+1);}
@@ -300,7 +280,7 @@ function mutateRecord_(u,action,p){
   else validate_(collection,record,collection==='worklogs'?{...u,id:existing.employeeId}:u,existing.id);
   if(action==='createAttendance'){
    target=Utilities.getUuid();append_('attendance',{...record,id:target,created:new Date().toISOString()});
-  }else update_(collection,{...existing,...record,...(collection==='tasks'?{managerId:!record.projectId&&(existing.projectId||!existing.managerId)?u.id:existing.managerId}:{})});
+  }else {if(collection==='employees')ensureOrganizationUser_(record.email,requestOrganization_.id);update_(collection,{...existing,...record,...(collection==='tasks'?{managerId:!record.projectId&&(existing.projectId||!existing.managerId)?u.id:existing.managerId}:{})});}
  }
  audit_(u.id,action+':'+collection,target);
  const fresh=rows_('employees').find(employee=>employee.id===u.id);return {db:state_(fresh),user:publicUser_(fresh)};
@@ -698,21 +678,12 @@ function installNotificationSchedule_(){
 function processNotificationSchedule_(){
  const lock=LockService.getScriptLock();lock.waitLock(30000);requestBook_=null;requestRows_={};notificationActor_=null;
  try{
-  const props=PropertiesService.getScriptProperties(),raw=props.getProperty(TEST_RESOURCE_ALLOWLIST_PROPERTY_);
-  if(raw){
-   const organizations=activeOrganizations_(),allowlist=testResourceAllowlist_(),failures=[];
-   for(const organization of organizations){
-    try{
-     require_(organization.id&&organization.spreadsheetId,'An Active organization is missing its ID or spreadsheet ID.');
-     require_(allowlist.organizationSpreadsheetIds.includes(organization.spreadsheetId),'Organization spreadsheet is not on the TEST allowlist.');
-     withOrganizationContext_(organization,processNotificationScheduleForCurrentOrganization_);
-    }catch(error){failures.push(organization.id||'unknown');console.error('Scheduled work failed for organization '+(organization.id||'unknown')+'.');}
-   }
-   return {organizationsProcessed:organizations.length-failures.length,organizationsFailed:failures};
+  const organizations=activeOrganizations_(),failures=[];let processed=0;
+  for(const organization of organizations){
+   try{require_(organization.id&&organization.spreadsheetId,'An Active organization is missing its ID or spreadsheet ID.');withOrganizationContext_(organization,processNotificationScheduleForCurrentOrganization_);processed++;}
+   catch(error){failures.push(organization.id||'unknown');console.error('Scheduled work failed for organization '+(organization.id||'unknown')+'.');}
   }
-  // Compatibility path preserves the current single-company deployment until TEST Master configuration is installed.
-  const legacyId=props.getProperty('SPREADSHEET_ID');require_(legacyId,'Set SPREADSHEET_ID before processing scheduled work.');
-  return withOrganizationContext_({id:'legacy',spreadsheetId:legacyId},processNotificationScheduleForCurrentOrganization_);
+  return {organizationsProcessed:processed,organizationsFailed:failures};
  }finally{requestBook_=null;requestRows_=null;notificationActor_=null;requestOrganization_=null;lock.releaseLock();}
 }
 function processNotificationScheduleForCurrentOrganization_(){

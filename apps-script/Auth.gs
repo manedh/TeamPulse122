@@ -18,7 +18,7 @@ function authentication_(action,p){
  u.name=p.name.trim();u.department=p.department.trim();u.designation=p.designation.trim();u.role='Employee';u.status='Pending';
  const passwordHash=hashPassword_(p.password);
  if(existing)update_('employees',u);else append_('employees',u);
- append_('credentials',{id:Utilities.getUuid(),employeeId:u.id,email,passwordHash,failedAttempts:0,lockedUntil:'',created:now,lastLogin:''});audit_(u.id,'register',u.id);
+ append_('credentials',{id:Utilities.getUuid(),employeeId:u.id,email,passwordHash,failedAttempts:0,lockedUntil:'',created:now,lastLogin:''});ensureOrganizationUser_(email,requestOrganization_.id);audit_(u.id,'register',u.id);
  return {pending:true,message:'Your account has been created. Admin/HR can now see your profile in Employees. Once approved, log in with your email and password.'};
  }
  // A fixed dummy bcrypt comparison makes unknown accounts follow the same expensive path.
@@ -29,7 +29,7 @@ function authentication_(action,p){
  require_(u.status==='Active',u.status==='Pending'?'Your account is awaiting Admin/HR approval.':'Your account is inactive. Contact your administrator.');
  credential.failedAttempts=0;credential.lockedUntil='';credential.lastLogin=new Date().toISOString();update_('credentials',credential);
  const token=Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,'');
- const created=new Date().toISOString();append_('sessions',{id:Utilities.getUuid(),employeeId:u.id,tokenHash:digest_(token),expires:new Date(Date.now()+SESSION_IDLE_TIMEOUT_MS).toISOString(),revoked:'',created});audit_(u.id,'login',u.id);
+ const created=new Date().toISOString(),tokenHash=digest_(token),expires=new Date(Date.now()+SESSION_IDLE_TIMEOUT_MS).toISOString();append_('sessions',{id:Utilities.getUuid(),employeeId:u.id,tokenHash,expires,revoked:'',created});indexTenantSession_(tokenHash,requestOrganization_.id,expires,'session');audit_(u.id,'login',u.id);
  return {token,user:publicUser_(u),db:state_(u)};
 }
 function revokeSessions_(employeeId){rows_('sessions').filter(s=>s.employeeId===employeeId&&!s.revoked).forEach(s=>{s.revoked=new Date().toISOString();update_('sessions',s);});}
@@ -225,11 +225,11 @@ function acceptInvitation_(p){
  require_(['Employee','Team Leader','HR','Admin'].includes(current.role),invitationInvalidMessage_);
  password_(p.newPassword);
  require_(p.newPassword===p.confirmPassword,'Passwords do not match.');
- const created=new Date(now).toISOString(),employee={id:Utilities.getUuid(),name:current.employeeName,email,role:current.role,department:current.department,designation:current.designation,status:'Active',created,joiningDate:Utilities.formatDate(new Date(now),'Asia/Kolkata','yyyy-MM-dd'),phone:'',photo:'',employeeCode:'',reportingManagerId:''};
+ const created=new Date(now).toISOString(),employee={id:Utilities.getUuid(),name:current.employeeName,email,role:current.role,department:current.department,designation:current.designation,status:'Active',created,joiningDate:Utilities.formatDate(new Date(now),'Asia/Kolkata','yyyy-MM-dd'),phone:'',photo:'',employeeCode:'',reportingManagerId:''};ensureOrganizationUser_(email,requestOrganization_.id);
  const passwordHash=hashPassword_(p.newPassword),sessionToken=invitationToken_();
  append_('employees',employee);
  append_('credentials',{id:Utilities.getUuid(),employeeId:employee.id,email,passwordHash,failedAttempts:0,lockedUntil:'',created,lastLogin:''});
- append_('sessions',{id:Utilities.getUuid(),employeeId:employee.id,tokenHash:digest_(sessionToken),expires:new Date(now+SESSION_IDLE_TIMEOUT_MS).toISOString(),revoked:'',created});
+ const sessionHash=digest_(sessionToken),sessionExpires=new Date(now+SESSION_IDLE_TIMEOUT_MS).toISOString();append_('sessions',{id:Utilities.getUuid(),employeeId:employee.id,tokenHash:sessionHash,expires:sessionExpires,revoked:'',created});indexTenantSession_(sessionHash,requestOrganization_.id,sessionExpires,'session');
  current.status='Accepted';current.acceptedAt=created;current.tokenHash='';updateRaw_('invitations',current);
  audit_(employee.id,'acceptInvitation',current.id);
  return {token:sessionToken,user:publicUser_(employee),db:state_(employee)};
@@ -376,6 +376,7 @@ function resetPassword_(p){
 }
 // Owner-run additive migration only. Does not provision Admins or modify existing credentials.
 function preparePasswordRecovery_(){
- const lock=LockService.getScriptLock();lock.waitLock(30000);requestBook_=null;
- try{resetConfig_();ensurePasswordResetSheet_();rows_('passwordResets');}finally{requestBook_=null;lock.releaseLock();}
+ const email=email_(PropertiesService.getScriptProperties().getProperty('ADMIN_EMAIL')),organization=organizationForEmail_(email);
+ require_(organization,'Admin email is not registered in the Master OrgUsers tab.');
+ return withOrganizationContext_(organization,()=>{const lock=LockService.getScriptLock();lock.waitLock(30000);requestBook_=null;requestRows_={};try{resetConfig_();ensurePasswordResetSheet_();rows_('passwordResets');}finally{requestBook_=null;requestRows_=null;lock.releaseLock();}});
 }

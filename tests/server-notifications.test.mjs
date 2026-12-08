@@ -5,8 +5,8 @@ import crypto from 'node:crypto';
 import {mergePopupQueue} from '../src/utils/notificationInbox.js';
 import fs from 'node:fs';
 import {backend,password} from './helpers/backend.mjs';
-const invoke=(b,code)=>vm.runInContext(code,b.ctx);
-function updateTask(b,status='In progress'){const token='notification-admin-test-token-'.repeat(3);if(!b.sheets.sessions.some(s=>s[0]==='admin-notification-test'))b.sheets.sessions.push(['admin-notification-test','a',crypto.createHash('sha256').update(token).digest('hex'),'2099-01-01T00:00:00Z','',new Date().toISOString()]);assert.equal(b.call('taskStatus',{id:'t',status},token).ok,true);}
+const invoke=(b,code)=>b.ctx.withOrganizationContext_({id:'org-1',spreadsheetId:'sheet'},()=>vm.runInContext(code,b.ctx));
+function updateTask(b,status='In progress'){const token='notification-admin-test-token-'.repeat(3),tokenHash=crypto.createHash('sha256').update(token).digest('hex');if(!b.sheets.sessions.some(s=>s[0]==='admin-notification-test')){const expires='2099-01-01T00:00:00Z',created=new Date().toISOString();b.sheets.sessions.push(['admin-notification-test','a',tokenHash,expires,'',created]);b.masterSheets.TenantSessions.push([tokenHash,'org-1',expires,created,'session']);}assert.equal(b.call('taskStatus',{id:'t',status},token).ok,true);}
 function login(b,id){return b.call('login',{email:id+'@company.test',password},'').data.token;}
 function clock(b,stamp){b.ctx.Utilities.formatDate=(d,zone,pattern)=>{assert.equal(zone,'Asia/Kolkata');const date=new Date(new Date(stamp).getTime()+330*60000).toISOString();return pattern==='HH:mm'?date.slice(11,16):date.slice(0,10);};}
 
