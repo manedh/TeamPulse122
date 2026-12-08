@@ -6,7 +6,7 @@ const MASTER_SCHEMAS_ = {
  PlatformAudit: ['id','actor','action','target','details','createdAt'],
  TenantSessions: ['tokenHash','organizationId','expires','createdAt','kind'],
  PlatformSessions: ['tokenHash','email','expires','createdAt','revoked'],
- RegistrationRecords: ['id','email','state','companyName','industry','size','companyEmail','phone','address','country','timezone','adminName','adminDesignation','passwordHash','otpHash','otpSalt','otpExpires','otpAttempts','otpSentAt','resendCount','createdAt','verifiedAt','logoMime','logoBase64','provisioningKey','provisioningState','spreadsheetId','provisioningError','approvalEmailSentAt'],
+ RegistrationRecords: ['id','email','state','companyName','industry','size','companyEmail','phone','address','country','timezone','adminName','adminDesignation','passwordHash','otpHash','otpSalt','otpExpires','otpAttempts','otpSentAt','resendCount','createdAt','verifiedAt','logoMime','logoBase64','provisioningKey','provisioningState','spreadsheetId','provisioningError','approvalEmailSentAt','organizationFolderId'],
  OrganizationPlans: ['organizationId','expiresAt','updatedAt']
 };
 const MIGRATION_PREFLIGHT_CACHE_KEY_='MIGRATE_ORG1_PREFLIGHT';
@@ -37,10 +37,14 @@ function setupMaster() {
  const lock=LockService.getScriptLock();lock.waitLock(30000);
  try {
   const book=masterSpreadsheet_(),missing=[];
-  Object.keys(MASTER_SCHEMAS_).forEach(name=>{
-   const sheet=book.getSheetByName(name);
-   if(!sheet)missing.push(name);else validateMasterSheet_(sheet,name);
-  });
+   Object.keys(MASTER_SCHEMAS_).forEach(name=>{
+    const sheet=book.getSheetByName(name);
+    if(!sheet)missing.push(name);else{
+     const headers=sheet.getDataRange().getValues()[0]||[],expected=MASTER_SCHEMAS_[name],priorRegistration=expected.slice(0,-1);
+     if(name==='RegistrationRecords'&&JSON.stringify(headers)===JSON.stringify(priorRegistration))sheet.getRange(1,expected.length,1,1).setValues([[expected.at(-1)]]);
+     else validateMasterSheet_(sheet,name);
+    }
+   });
   missing.forEach(name=>{const sheet=book.insertSheet(name);sheet.appendRow(MASTER_SCHEMAS_[name]);sheet.setFrozenRows(1);});
   return {created:true,tabs:Object.keys(MASTER_SCHEMAS_)};
  } finally {lock.releaseLock();}

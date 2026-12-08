@@ -22,6 +22,7 @@ test('setupMaster creates all tabs idempotently and rejects blank or mismatched 
  assert.deepEqual(Array.from(first.tabs),['Organizations','OrgUsers','PlatformAdmins','PlatformAudit','TenantSessions','PlatformSessions','RegistrationRecords','OrganizationPlans']);
  assert.deepEqual(Array.from(second.tabs),Array.from(first.tabs));
  assert.deepEqual(Object.fromEntries(Object.entries(b.masterSheets).map(([key,rows])=>[key,rows.length])),before);
+ b.masterSheets.RegistrationRecords[0]=b.masterSheets.RegistrationRecords[0].slice(0,-1);b.ctx.setupMaster();assert.deepEqual(b.masterSheets.RegistrationRecords[0],Array.from(b.masterSchemas.RegistrationRecords));
  b.properties.MASTER_SPREADSHEET_ID='';assert.throws(()=>b.ctx.setupMaster(),/MASTER_SPREADSHEET_ID/);
  b.properties.MASTER_SPREADSHEET_ID='sheet';assert.throws(()=>b.ctx.setupMaster(),/different from SPREADSHEET_ID/);
  b.properties.MASTER_SPREADSHEET_ID='master';b.properties.TEST_RESOURCE_ALLOWLIST=JSON.stringify({scriptId:'test-script',masterSpreadsheetId:'wrong-master',organizationSpreadsheetIds:['sheet']});assert.throws(()=>b.ctx.setupMaster(),/does not match the TEST allowlist/);delete b.properties.TEST_RESOURCE_ALLOWLIST;

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
 import {test} from 'node:test';
 import bcrypt from 'bcryptjs';
 import {backend,password} from './helpers/backend.mjs';
 
 const adminEmail='platform@example.test';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const register=(b,overrides={})=>b.call('registerOrganization',{
  name:'New Example Co',industry:'Technology',size:'11-50',email:'company@example.test',phone:'+1 555 555 0100',address:'10 Main Street',country:'India',timezone:'Asia/Kolkata',adminName:'Taylor Admin',adminDesignation:'Director',adminEmail:'owner@example.test',password:'registration-pass-1',confirmPassword:'registration-pass-1',termsAccepted:true,...overrides
 },'');
@@ -83,13 +87,40 @@ test('approval creates one spreadsheet in the managed folder, moves the existing
  const b=backend(),token=platform(b),{id,admin}=await registerAndVerify(b);
  const pendingLogin=b.call('login',{email:admin,password:'registration-pass-1'},'');assert.equal(pendingLogin.ok,false);
  const first=b.callPlatform('approveOrganization',{id},token);assert.equal(first.ok,true,first.error);
- const spreadsheetId=first.data.id&&b.masterSheets.Organizations.at(-1)[10];assert.ok(spreadsheetId);
+ const spreadsheetId=b.masterSheets.Organizations.at(-1)[10];assert.ok(spreadsheetId);
  const second=b.callPlatform('approveOrganization',{id},token);assert.equal(second.ok,true,second.error);
  const owned=[...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='TeamPulse - New Example Co');assert.equal(owned.length,1);
  assert.equal(b.masterSheets.Organizations.at(-1)[9],'Active');assert.equal(b.masterSheets.OrgUsers.at(-1)[0],admin);
+ const registration=b.masterSheets.RegistrationRecords[1];assert.equal(registration[25],'Active');assert.ok(registration[29]);
+ assert.ok(b.driveFiles.get(spreadsheetId).parents.has(registration[29]));
  const tenant=b.tenantSheets[spreadsheetId],headers=Array.from(b.schemas.employees);assert.equal(tenant.employees.length,2);assert.deepEqual(tenant.employees[0],headers);
  const credentials=tenant.credentials;assert.equal(credentials.length,2);assert.equal(credentials[1][3],b.masterSheets.RegistrationRecords[1][13]);
  assert.equal(b.emails.filter(message=>message.subject.includes('approval')).length,1);
+});
+
+test('approval resumes after interruption at every persisted provisioning state',async()=>{
+ const steps=['Reserved','FolderCreated','SpreadsheetCreated','FolderVerified','SetupDone','AdminCreated','OrgUsersWritten','Active'];
+ for(const target of steps){
+  const b=backend(),token=platform(b),{id,admin}=await registerAndVerify(b),original=b.ctx.provisioningStateStep_.bind(b.ctx);let interrupted=false;
+  b.ctx.provisioningStateStep_=(record,step,changes,writer)=>{const saved=original(record,step,changes,writer);if(step===target&&!interrupted){interrupted=true;throw Error('simulated interruption after '+step);}return saved;};
+  const first=b.callPlatform('approveOrganization',{id},token);assert.equal(interrupted,true,target);assert.equal(first.ok,false,target);
+  const retry=b.callPlatform('approveOrganization',{id},token);assert.equal(retry.ok,true,target+': '+retry.error);
+  const org=b.masterSheets.Organizations.find(row=>row[0]===id),registration=b.masterSheets.RegistrationRecords.find(row=>row[0]===id),spreadsheetId=registration[26],tenant=b.tenantSheets[spreadsheetId];
+  assert.equal(org[9],'Active',target);assert.equal(registration[25],'Active',target);assert.ok(registration[29],target);
+  assert.equal([...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='TeamPulse - New Example Co').length,1,target);
+  assert.equal(tenant.employees.filter(row=>row[2]===admin).length,1,target);assert.equal(tenant.credentials.filter(row=>row[2]===admin).length,1,target);
+  assert.equal(b.masterSheets.OrgUsers.filter(row=>row[0]===admin).length,1,target);
+ }
+});
+
+test('Drive provisioning uses saved file IDs, Advanced Drive, and the drive.file manifest scope',async()=>{
+ const source=await readFile(path.join(root,'apps-script/Platform.gs'),'utf8'),manifest=JSON.parse(await readFile(path.join(root,'apps-script/appsscript.json'),'utf8'));
+ assert.match(source,/Drive\.Files\.create/);assert.match(source,/Drive\.Files\.get/);assert.match(source,/Drive\.Files\.update/);
+ assert.doesNotMatch(source,/getFilesByName|getFoldersByName|DriveApp/);
+ assert.match(source,/SpreadsheetApp\.create\('TeamPulse - '\+record\.companyName\),spreadsheetId=book\.getId\(\);record=provisioningStateStep_\(record,'SpreadsheetCreated'.*registration\);/);
+ assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/drive.file'));
+ assert.ok(!manifest.oauthScopes.includes('https://www.googleapis.com/auth/drive'));
+ assert.ok(manifest.dependencies.enabledAdvancedServices.some(service=>service.userSymbol==='Drive'&&service.serviceId==='drive'&&service.version==='v3'));
 });
 
 test('failed tenant setup remains Pending and a retry reuses its only created spreadsheet',async()=>{
@@ -116,7 +147,7 @@ test('two newly approved organizations receive isolated tenant data and dynamic 
  const oneData=b.call('bootstrap',{},loginOne.data.token),twoData=b.call('bootstrap',{},loginTwo.data.token);
  assert.equal(oneData.data.db.announcements.length,1);assert.equal(twoData.data.db.announcements.length,0);
  const record=b.masterSheets.RegistrationRecords.find(row=>row[0]===two.id),spreadsheetId=b.masterSheets.Organizations.find(row=>row[0]===two.id)[10];
- assert.equal(record[25],'complete');assert.ok(b.driveFiles.get(spreadsheetId));assert.notEqual(spreadsheetId,'sheet');
+ assert.equal(record[25],'Active');assert.ok(record[29]);assert.ok(b.driveFiles.get(spreadsheetId));assert.notEqual(spreadsheetId,'sheet');
 });
 
 test('platform state transitions and rejection/suspension reason rules are enforced',async()=>{
