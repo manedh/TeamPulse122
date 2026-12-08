@@ -1,0 +1,31 @@
+.meetingempty{grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:24px;color:var(--muted)}
+.meetingempty p{flex:1;margin:0;font-size:13px}
+.meetingsettings{max-width:1000px;margin-top:22px;padding:24px}
+.meeting-settings-empty{padding:18px 22px;color:var(--muted);font-size:12px}
+.meeting-settings-list{display:grid;padding:0 22px 18px}
+.meeting-settings-row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px 0;border-top:1px solid var(--border)}
+.meeting-settings-row strong{font-size:13px}
+.meeting-settings-row p,.meeting-settings-row small{display:block;margin:6px 0 0;color:var(--muted);font-size:11px}
+.meeting-settings-actions{display:flex;gap:7px;flex-wrap:wrap}
+.meeting-settings-actions button{font-size:10px}
+.meeting-settings-form{display:grid;gap:15px;margin:0 22px 22px;padding:18px;border:1px solid var(--border);border-radius:10px;background:var(--surface-soft)}
+.meeting-settings-form-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.meeting-settings-form-heading h4{margin:0;font:700 14px Manrope}
+.meeting-settings-form>label,.meeting-settings-fields>label{display:grid;gap:7px;color:var(--muted);font-size:11px}
+.meeting-settings-form input:not([type=checkbox]),.meeting-settings-form textarea{width:100%;min-width:0;padding:10px 11px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);font:inherit}
+.meeting-settings-form textarea{resize:vertical}
+.meeting-settings-form small{color:var(--muted);font-size:10px}
+.meeting-settings-fields{display:grid;grid-template-columns:1fr 2fr;gap:14px}
+.meeting-settings-days{border:1px solid var(--border);border-radius:8px;padding:12px}
+.meeting-settings-days legend{padding:0 6px;color:var(--muted);font-size:11px}
+.meeting-settings-days>div{display:flex;gap:14px;flex-wrap:wrap}
+.meeting-settings-days label,.meeting-settings-enabled{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px}
+.meeting-settings-days input,.meeting-settings-enabled input{accent-color:var(--brand)}
+.meeting-settings-form>.primary{justify-self:start}
+@media(max-width:700px){
+ .meetingempty{align-items:flex-start;flex-wrap:wrap}
+ .meetingempty p{flex:1 1 calc(100% - 40px)}
+ .meeting-settings-row{align-items:flex-start;flex-direction:column}
+ .meeting-settings-fields{grid-template-columns:1fr}
+ .meeting-settings-form,.meeting-settings-list{margin-left:14px;margin-right:14px}
+}

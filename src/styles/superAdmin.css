@@ -1,0 +1,105 @@
+.superadmin-page{max-width:1320px}
+.superadmin-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px}
+.superadmin-role-toggle{cursor:pointer}
+.superadmin-reset-button{min-height:34px;padding:8px 11px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);font:inherit;font-size:11px;font-weight:700;cursor:pointer}
+.superadmin-reset-button:hover:not(:disabled){border-color:var(--brand);color:var(--brand)}
+.superadmin-reset-button:disabled{opacity:.6;cursor:wait}
+.superadmin-role-toggle input{accent-color:var(--brand)}
+.superadmin-not-authorized{margin-top:24px}
+.superadmin-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin:0 0 20px}
+.superadmin-summary-card{display:grid;gap:12px;min-width:0;padding:16px}
+.superadmin-summary-card span{color:var(--muted);font-size:10px}
+.superadmin-summary-card strong{font:700 26px Manrope;color:var(--text);font-variant-numeric:tabular-nums}
+.superadmin-summary-card.summary-pending strong{color:#b7791f}
+.superadmin-summary-card.summary-active strong{color:#24845b}
+.superadmin-summary-card.summary-suspended strong,.superadmin-summary-card.summary-rejected strong{color:#bd3950}
+.superadmin-summary-card.summary-employees strong{color:var(--brand)}
+.superadmin-table-panel,.superadmin-audit-panel{overflow:hidden;margin:0 0 20px}
+.superadmin-section-title{display:flex;align-items:center;justify-content:space-between;padding:20px 20px 0}
+.superadmin-section-title h2{margin:0;font:700 16px Manrope}
+.superadmin-section-title p{margin:6px 0 0;color:var(--muted);font-size:11px}
+.superadmin-tabs{display:flex;gap:7px;padding:17px 16px 0;border-bottom:1px solid var(--border)}
+.superadmin-tabs button{display:inline-flex;align-items:center;gap:7px;padding:9px 11px;border:0;border-bottom:2px solid transparent;border-radius:6px 6px 0 0;background:transparent;color:var(--muted);font:inherit;font-size:11px;cursor:pointer}
+.superadmin-tabs button[aria-pressed=true]{border-bottom-color:var(--brand);color:var(--text);font-weight:700}
+.superadmin-tabs button span{display:inline-grid;place-items:center;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:var(--brand-soft);color:var(--brand);font-size:9px}
+.superadmin-filters{padding-top:14px}
+.superadmin-tablewrap{overflow-x:auto}
+.superadmin-tablewrap table{min-width:850px}
+.superadmin-tablewrap th{white-space:nowrap}
+.superadmin-sort{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;color:inherit;font:inherit;font-weight:700}
+.superadmin-sort:hover{color:var(--brand)}
+.superadmin-tablewrap td{vertical-align:middle}
+.superadmin-tablewrap .orgadmin-org{font-size:11px;font-weight:700}
+.superadmin-inline-loading{padding:18px 20px;color:var(--muted);font-size:11px}
+.superadmin-loading{display:grid;gap:12px;padding:28px;color:var(--muted);font-size:12px}
+.superadmin-audit-controls{align-items:end}
+.superadmin-audit-controls input[type=date]{min-height:35px;padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);font-size:11px}
+.superadmin-page .org-status{background:var(--surface-soft);color:var(--text)}
+.superadmin-page .org-status-pending{background:color-mix(in srgb,#b7791f 14%,var(--surface));color:#b7791f}
+.superadmin-page .org-status-active{background:color-mix(in srgb,#24845b 14%,var(--surface));color:#24845b}
+.superadmin-page .org-status-suspended,.superadmin-page .org-status-rejected{background:color-mix(in srgb,#bd3950 13%,var(--surface));color:#bd3950}
+:root[data-theme=dark] .superadmin-summary-card.summary-pending strong,:root[data-theme=dark] .superadmin-page .org-status-pending{color:#f0c66c}
+:root[data-theme=dark] .superadmin-summary-card.summary-active strong,:root[data-theme=dark] .superadmin-page .org-status-active{color:#72dda7}
+:root[data-theme=dark] .superadmin-summary-card.summary-suspended strong,:root[data-theme=dark] .superadmin-summary-card.summary-rejected strong,:root[data-theme=dark] .superadmin-page .org-status-suspended,:root[data-theme=dark] .superadmin-page .org-status-rejected{color:#ff879b}
+.superadmin-overlay{position:fixed;inset:0;z-index:1000;display:flex;justify-content:flex-end;background:#10152280}
+.superadmin-drawer{width:min(560px,100%);height:100%;max-height:100dvh;overflow:auto;border-radius:15px 0 0 15px}
+.superadmin-drawer>.panelhead{position:sticky;top:0;z-index:1;background:var(--surface)}
+.superadmin-drawer .panelhead h2{font:700 16px Manrope}
+.superadmin-detailbody{padding:8px 22px 28px}
+.superadmin-company-heading{display:flex;align-items:center;gap:13px;margin:8px 0 18px}
+.superadmin-company-heading .orgadmin-logo-large{margin:0}
+.superadmin-company-heading h3{margin:0 0 7px;font:700 20px Manrope}
+.superadmin-profile{margin:0 0 20px}
+.superadmin-profile>div{grid-template-columns:minmax(105px,140px) minmax(0,1fr)!important;gap:12px;padding:9px 0!important}
+.superadmin-profile dd{overflow-wrap:anywhere}
+.superadmin-plan-section,.superadmin-history{padding:18px 0;border-top:1px solid var(--border)}
+.superadmin-plan-section h3,.superadmin-history h3{margin:0 0 13px;font:700 14px Manrope}
+.superadmin-plan-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.superadmin-plan-form label{display:grid;gap:6px;color:var(--muted);font-size:10px}
+.superadmin-plan-form label:nth-last-of-type(1){grid-column:1/-1}
+.superadmin-plan-form input,.superadmin-plan-form select,.superadmin-plan-form textarea{width:100%;min-width:0;min-height:36px;padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);font:inherit}
+.superadmin-plan-form textarea{resize:vertical}
+.superadmin-plan-form button{justify-self:start}
+.superadmin-history ol{display:grid;gap:0;margin:0;padding:0;list-style:none}
+.superadmin-history li{position:relative;display:grid;grid-template-columns:12px minmax(0,1fr);gap:10px;padding:0 0 17px}
+.superadmin-history li:not(:last-child)::after{position:absolute;top:12px;bottom:0;left:5px;width:1px;background:var(--border);content:''}
+.superadmin-history-dot{z-index:1;width:11px;height:11px;margin-top:3px;border:2px solid var(--brand);border-radius:50%;background:var(--surface)}
+.superadmin-history li strong{font-size:11px}
+.superadmin-history li p,.superadmin-history>p{margin:5px 0 0;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.superadmin-status-actions{padding-top:15px;border-top:1px solid var(--border)}
+.superadmin-confirm-overlay{z-index:1010;align-items:center;justify-content:center;padding:12px}
+.superadmin-confirm{width:min(560px,100%);max-height:calc(100dvh - 24px);overflow:auto;border-radius:14px;background:var(--surface);color:var(--text)}
+.superadmin-confirm>.panelhead h2{font:700 16px Manrope}
+.superadmin-confirm-body{display:grid;gap:12px;padding:0 20px 20px}
+.superadmin-confirm-body>p{margin:0;color:var(--muted);font-size:12px}
+.superadmin-confirm-body>label{display:grid;gap:7px;color:var(--muted);font-size:11px}
+.superadmin-confirm-body textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);font:inherit;resize:vertical}
+.superadmin-confirm-body>small{color:var(--muted);font-size:10px}
+.superadmin-email-preview{display:grid;gap:7px;padding:13px;border:1px solid var(--border);border-radius:8px;background:var(--surface-soft)}
+.superadmin-email-preview h3{margin:0;font:700 12px Manrope}
+.superadmin-email-preview p,.superadmin-email-preview small{margin:0;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.superadmin-email-preview p strong{color:var(--text)}
+.superadmin-confirm-body .orgadmin-actions{justify-content:flex-end;margin-top:3px}
+.superadmin-page button:focus-visible,.superadmin-page a:focus-visible,.superadmin-page input:focus-visible,.superadmin-page select:focus-visible,.superadmin-page textarea:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+@media(max-width:1000px){
+ .superadmin-summary{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:560px){
+ .superadmin-header-actions{align-items:flex-end;flex-direction:column;gap:8px}
+ .superadmin-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .superadmin-summary-card{padding:13px}
+ .superadmin-summary-card strong{font-size:22px}
+ .superadmin-section-title{align-items:flex-start;padding:17px 14px 0}
+ .superadmin-tabs{padding-right:10px;padding-left:10px}
+ .superadmin-filters{padding-right:12px;padding-left:12px}
+ .superadmin-audit-controls{padding:12px}
+ .superadmin-profile>div{grid-template-columns:100px minmax(0,1fr)!important}
+ .superadmin-plan-form{grid-template-columns:1fr}
+ .superadmin-plan-form label:nth-last-of-type(1){grid-column:auto}
+ .superadmin-detailbody{padding-right:16px;padding-left:16px}
+ .superadmin-drawer{border-radius:14px 14px 0 0;margin-top:auto}
+ .superadmin-overlay:not(.superadmin-confirm-overlay){align-items:flex-end}
+}
+@media(prefers-reduced-motion:reduce){
+ .superadmin-page *{scroll-behavior:auto!important;transition:none!important}
+}

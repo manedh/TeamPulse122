@@ -1,43 +1,396 @@
-import React,{useMemo,useState} from 'react';
-import {ArrowLeft,Building2,ChevronLeft,ChevronRight,Search,X} from 'lucide-react';
+import React,{useCallback,useEffect,useMemo,useState} from 'react';
+import {ArrowDown,ArrowLeft,ArrowUp,Building2,ChevronLeft,ChevronRight,Download,Search,X} from 'lucide-react';
 import {useOrganization} from '../components/OrganizationProvider.jsx';
 import {usePreferences} from '../components/PreferencesProvider.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
+import {
+ changeSuperAdminOrganizationStatus,listPlatformAuditLog,listSuperAdminOrganizations,resetDemoData,updateSuperAdminPlan
+} from '../data/organizationApi.js';
+import {getSuperAdminAllowedStatuses,serializePlatformAuditCsv} from '../utils/superAdmin.js';
+import '../styles/superAdmin.css';
 
-const pageSize=6;
-const statusClass=status=>`org-status org-status-${String(status).toLowerCase()}`;
+const pageSize=8;
+const statuses=['Pending','Active','Suspended','Rejected'];
+const initialPlanForm={plan:'Free',employeeLimit:'',expiresAt:'',reason:''};
+
+function statusClass(status){
+ return `org-status org-status-${String(status||'').toLowerCase()}`;
+}
+
+function displayDate(value,t,withTime=false){
+ if(!value)return t('Not provided');
+ const date=new Date(value);
+ return Number.isNaN(date.getTime())?t('Not provided'):date.toLocaleString(undefined,withTime?{}:{dateStyle:'medium'});
+}
+
+function actionLabel(status,currentStatus,t){
+ if(status==='Active')return t(currentStatus==='Pending'?'Approve':'Activate');
+ return t(status==='Rejected'?'Reject':'Suspend');
+}
+
+function emailPreview(organization,status,reason,t){
+ const action=status==='Active'?(organization.status==='Pending'?'approved':'activated'):status.toLowerCase();
+ const message=status==='Rejected'
+  ?t('Your organization registration was rejected. Reason: {reason}',{reason})
+  :status==='Suspended'
+   ?t('Your organization access was suspended. Reason: {reason}',{reason})
+   :status==='Active'&&organization.status==='Suspended'
+    ?t('Your organization has been activated and can use TeamPulse again.')
+    :t('Your organization registration has been approved and can use TeamPulse.');
+ return {
+  to:organization.adminEmail||organization.email,
+  subject:t('TeamPulse organization update: {action}',{action}),
+  message
+ };
+}
+
+function handleDialogKeyDown(event,onClose){
+ if(event.key==='Escape'){
+  onClose();
+  return;
+ }
+ if(event.key!=='Tab')return;
+ const focusable=Array.from(event.currentTarget.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])'));
+ if(!focusable.length)return;
+ const first=focusable[0],last=focusable[focusable.length-1],active=event.currentTarget.ownerDocument.activeElement;
+ if(event.shiftKey&&active===first){
+  event.preventDefault();
+  last.focus();
+ }else if(!event.shiftKey&&active===last){
+  event.preventDefault();
+  first.focus();
+ }
+}
+
 export default function SuperAdmin(){
- const {organizations,setOrganizationStatus,superAdminPreview,setSuperAdminPreview}=useOrganization();
+ const {superAdminPreview,setSuperAdminPreview}=useOrganization();
  const {t}=usePreferences();
- const [query,setQuery]=useState(''),[statusFilter,setStatusFilter]=useState('All'),[page,setPage]=useState(0);
- const [selected,setSelected]=useState(null),[pendingAction,setPendingAction]=useState(null),[reason,setReason]=useState(''),[error,setError]=useState('');
- const filtered=useMemo(()=>organizations.filter(org=>(statusFilter==='All'||org.status===statusFilter)&&`${org.name} ${org.email}`.toLowerCase().includes(query.toLowerCase())),[organizations,statusFilter,query]);
- const pages=Math.max(1,Math.ceil(filtered.length/pageSize));
+ const [organizations,setOrganizations]=useState([]);
+ const [auditRows,setAuditRows]=useState([]);
+ const [loading,setLoading]=useState(true);
+ const [loaded,setLoaded]=useState(false);
+ const [error,setError]=useState('');
+ const [query,setQuery]=useState('');
+ const [statusFilter,setStatusFilter]=useState('All');
+ const [queue,setQueue]=useState('all');
+ const [sort,setSort]=useState({key:'createdAt',direction:'desc'});
+ const [page,setPage]=useState(0);
+ const [selected,setSelected]=useState(null);
+ const [pendingAction,setPendingAction]=useState(null);
+ const [reason,setReason]=useState('');
+ const [planForm,setPlanForm]=useState(initialPlanForm);
+ const [auditQuery,setAuditQuery]=useState('');
+ const [auditFrom,setAuditFrom]=useState('');
+ const [auditTo,setAuditTo]=useState('');
+ const [savingPlan,setSavingPlan]=useState(false);
+ const [resettingDemo,setResettingDemo]=useState(false);
+
+ const loadData=useCallback(async()=>{
+  setLoading(true);
+  setError('');
+  try{
+   const [items,events]=await Promise.all([listSuperAdminOrganizations(),listPlatformAuditLog()]);
+   setOrganizations(items);
+   setAuditRows(events);
+   setLoaded(true);
+  }catch(failure){
+   setError(failure.message);
+  }finally{
+   setLoading(false);
+  }
+ },[]);
+
+ useEffect(()=>{
+  if(superAdminPreview)loadData();
+  else{
+   setOrganizations([]);
+   setAuditRows([]);
+   setLoaded(false);
+   setLoading(false);
+  }
+ },[superAdminPreview,loadData]);
+
+ useEffect(()=>{
+  if(!selected)return;
+  setPlanForm({
+   plan:selected.plan||'Free',
+   employeeLimit:String(selected.employeeLimit??''),
+   expiresAt:selected.expiresAt||'',
+   reason:''
+  });
+ },[selected?.id]);
+
+ const counts=useMemo(()=>({
+  total:organizations.length,
+  ...Object.fromEntries(statuses.map(status=>[status,organizations.filter(org=>org.status===status).length])),
+  employees:organizations.reduce((total,org)=>total+(Number(org.employeeCount)||0),0)
+ }),[organizations]);
+
+ const filtered=useMemo(()=>{
+  const search=query.trim().toLowerCase();
+  const rows=organizations.filter(org=>
+   (queue!=='pending'||org.status==='Pending')&&
+   (statusFilter==='All'||org.status===statusFilter)&&
+   `${org.name} ${org.email} ${org.adminName} ${org.adminEmail}`.toLowerCase().includes(search)
+  );
+  if(queue==='pending')return rows.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
+  return rows.sort((a,b)=>{
+   let comparison;
+   if(sort.key==='employeeCount')comparison=(Number(a.employeeCount)||0)-(Number(b.employeeCount)||0);
+   else if(sort.key==='createdAt')comparison=String(a.createdAt).localeCompare(String(b.createdAt));
+   else comparison=String(a[sort.key]||'').localeCompare(String(b[sort.key]||''),undefined,{sensitivity:'base'});
+   return sort.direction==='asc'?comparison:-comparison;
+  });
+ },[organizations,query,statusFilter,queue,sort]);
+
+ const pageCount=Math.max(1,Math.ceil(filtered.length/pageSize));
  const visible=filtered.slice(page*pageSize,(page+1)*pageSize);
- const actions=org=>org.status==='Pending'?['Active','Rejected']:org.status==='Active'?['Suspended']:org.status==='Suspended'?['Active']:[];
- async function confirmAction(){
+ const activeActions=selected?getSuperAdminAllowedStatuses(selected.status):[];
+ const auditFiltered=useMemo(()=>{
+  const search=auditQuery.trim().toLowerCase();
+  return auditRows.filter(row=>{
+   const day=String(row.time||'').slice(0,10);
+   return (!auditFrom||day>=auditFrom)&&(!auditTo||day<=auditTo)&&
+    `${row.actor} ${row.action} ${row.target} ${row.reason} ${row.organizationId}`.toLowerCase().includes(search);
+  });
+ },[auditRows,auditQuery,auditFrom,auditTo]);
+
+ function toggleSort(key){
+  setSort(current=>({
+   key,direction:current.key===key&&current.direction==='asc'?'desc':'asc'
+  }));
+  setPage(0);
+ }
+
+ function sortHeader(label,key){
+  const selectedSort=sort.key===key;
+  return <th aria-sort={selectedSort?(sort.direction==='asc'?'ascending':'descending'):'none'} key={key}>
+   <button type="button" className="superadmin-sort" aria-label={t('Sort by {column}',{column:t(label)})} onClick={()=>toggleSort(key)}>
+    {t(label)}{selectedSort?(sort.direction==='asc'?<ArrowUp size={13}/>:<ArrowDown size={13}/>):null}
+   </button>
+  </th>;
+ }
+
+ async function confirmAction(event){
+  event.preventDefault();
   if(!pendingAction)return;
   setError('');
   try{
-   const updated=await setOrganizationStatus(pendingAction.org.id,pendingAction.status,reason);
-   setSelected(updated);setPendingAction(null);setReason('');
-  }catch(err){setError(err.message);}
+   const updated=await changeSuperAdminOrganizationStatus(pendingAction.org.id,pendingAction.status,reason);
+   setSelected(updated);
+   setPendingAction(null);
+   setReason('');
+   setPage(0);
+   await loadData();
+  }catch(failure){
+   setError(failure.message);
+  }
  }
- return <main className="orgadmin-page">
-  <div className="orgadmin-top"><a href="/" className="orgadmin-back"><ArrowLeft size={16}/>{t('Back to TeamPulse')}</a><DemoBadge/></div>
-  <div className="pagetitle"><div><div className="eyebrow">{t('PLATFORM ADMINISTRATION')}</div><h1>{t('Organizations')}</h1><p>{t('Review organization registrations and demo status.')}</p></div><label className="orgadmin-toggle"><input type="checkbox" checked={superAdminPreview} onChange={event=>setSuperAdminPreview(event.target.checked)}/>{t('Mock Super Admin role')}</label></div>
-  <div className="orgadmin-privacy" role="note">{t('Super Admin must not see private company records unless explicitly authorized and audited.')}</div>
-  {!superAdminPreview?<section className="orgadmin-gate"><Building2 size={22}/><h2>{t('Preview role disabled')}</h2><p>{t('Enable the mock-only role switch to preview platform administration.')}</p></section>:<>
+
+ async function savePlan(event){
+  event.preventDefault();
+  if(!selected||savingPlan)return;
+  setSavingPlan(true);
+  setError('');
+  try{
+   const updated=await updateSuperAdminPlan(selected.id,planForm);
+   setSelected(updated);
+   setPlanForm(current=>({...current,reason:''}));
+   await loadData();
+  }catch(failure){
+   setError(failure.message);
+  }finally{
+   setSavingPlan(false);
+  }
+ }
+
+ async function resetDemo(){
+  if(resettingDemo||!window.confirm(t('Reset demo data? This removes registered organizations and platform audit entries from this browser session.')))return;
+  setResettingDemo(true);
+  setError('');
+  try{
+   await resetDemoData();
+   setSelected(null);
+   setPendingAction(null);
+   setReason('');
+   setQuery('');
+   setStatusFilter('All');
+   setQueue('all');
+   setSort({key:'createdAt',direction:'desc'});
+   setPage(0);
+   setAuditQuery('');
+   setAuditFrom('');
+   setAuditTo('');
+   await loadData();
+  }catch(failure){
+   setError(failure.message);
+  }finally{
+   setResettingDemo(false);
+  }
+ }
+
+ function exportAudit(){
+  const content=serializePlatformAuditCsv(auditFiltered);
+  const url=URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='teampulse-platform-audit.csv';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),0);
+ }
+
+ const canSavePlan=['Free','Pro'].includes(planForm.plan)&&/^\d+$/.test(planForm.employeeLimit);
+ const requiresReason=pendingAction&&['Rejected','Suspended'].includes(pendingAction.status);
+ const preview=pendingAction?emailPreview(pendingAction.org,pendingAction.status,reason,t):null;
+
+ return <main className="orgadmin-page superadmin-page">
+  <div className="orgadmin-top">
+   <a href="/" className="orgadmin-back"><ArrowLeft size={16}/>{t('Back to TeamPulse')}</a>
+   <DemoBadge/>
+  </div>
+  <div className="pagetitle">
+   <div><div className="eyebrow">{t('PLATFORM ADMINISTRATION')}</div><h1>{t('Organizations')}</h1><p>{t('Review organization registrations and demo status.')}</p></div>
+   <div className="superadmin-header-actions">
+    <label className="orgadmin-toggle superadmin-role-toggle">
+     <input type="checkbox" checked={superAdminPreview} onChange={event=>setSuperAdminPreview(event.target.checked)} aria-label={t('Mock platform-admin role')}/>
+     {t('Mock platform-admin role')}
+    </label>
+    {superAdminPreview&&<button type="button" className="superadmin-reset-button" onClick={resetDemo} disabled={resettingDemo}>
+     {t(resettingDemo?'Resetting demo data...':'Reset demo data')}
+    </button>}
+   </div>
+  </div>
+  <div className="orgadmin-privacy" role="note">{t("Private company records are hidden. Access requires the organization's consent and is audited.")}</div>
+  {/* This mock role gate is for preview only; the backend must enforce platform-admin authorization on every request. */}
+  {!superAdminPreview?<section className="orgadmin-gate superadmin-not-authorized" role="status"><Building2 size={22}/><h2>{t('Not authorized')}</h2><p>{t('A mock platform-admin role is required to view this area.')}</p></section>:<>
    {error&&<p role="alert" className="error">{t(error)}</p>}
-   <section className="panel orgadmin-table">
-    <div className="orgadmin-filters"><label className="search"><Search size={16}/><input aria-label={t('Search organizations')} placeholder={t('Search organizations')} value={query} onChange={event=>{setQuery(event.target.value);setPage(0);}}/></label><label>{t('Status')}<select value={statusFilter} onChange={event=>{setStatusFilter(event.target.value);setPage(0);}}><option>All</option>{['Pending','Active','Suspended','Rejected'].map(item=><option key={item}>{t(item)}</option>)}</select></label></div>
-    <div className="tablewrap"><table><thead><tr>{['Organization','Email','Status','Plan','Employees','Created'].map(column=><th key={column}>{t(column)}</th>)}<th>{t('Actions')}</th></tr></thead><tbody>
-     {visible.map(org=><tr key={org.id}><td><button className="orgadmin-org" onClick={()=>setSelected(org)}><span className="orgadmin-logo">{org.logo?<img src={org.logo} alt=""/>:<Building2 size={16}/>}</span><strong>{org.name}</strong></button></td><td>{org.email}</td><td><span className={statusClass(org.status)}>{t(org.status)}</span></td><td>{t(org.plan)}</td><td>{org.employeeCount||0}</td><td>{new Date(org.createdAt).toLocaleDateString()}</td><td><button type="button" onClick={()=>setSelected(org)}>{t('Details')}</button></td></tr>)}
-    </tbody></table>{!visible.length&&<div className="empty">{t('No organizations match your filters.')}</div>}</div>
-    <div className="orgadmin-pagination"><span>{t('Page {page} of {pages}',{page:page+1,pages})}</span><div><button aria-label={t('Previous page')} disabled={page===0} onClick={()=>setPage(value=>Math.max(0,value-1))}><ChevronLeft size={16}/></button><button aria-label={t('Next page')} disabled={page+1>=pages} onClick={()=>setPage(value=>Math.min(pages-1,value+1))}><ChevronRight size={16}/></button></div></div>
-   </section>
+   {!loaded&&loading?<section className="panel superadmin-loading" role="status">{t('Loading organizations and platform audit log...')}</section>:
+    !loaded&&error?<section className="panel superadmin-loading"><p>{t('Unable to load Super Admin data.')}</p><button type="button" onClick={loadData}>{t('Retry')}</button></section>:<>
+     <section className="superadmin-summary" aria-label={t('Organization summary')}>
+      {[
+       ['Total organizations',counts.total,'total'],
+       ...statuses.map(status=>[status,counts[status],status.toLowerCase()]),
+       ['Total employees',counts.employees,'employees']
+      ].map(([label,value,tone])=><article className={`panel superadmin-summary-card summary-${tone}`} key={label}>
+       <span>{t(label)}</span><strong>{value}</strong>
+      </article>)}
+     </section>
+     <section className="panel superadmin-table-panel" aria-labelledby="superadmin-list-title">
+      <div className="superadmin-section-title"><div><h2 id="superadmin-list-title">{t('Organizations')}</h2><p>{t('Company profile and organization-level counts only.')}</p></div></div>
+      <div className="superadmin-tabs" role="group" aria-label={t('Organization queues')}>
+       <button type="button" aria-pressed={queue==='all'} onClick={()=>{setQueue('all');setPage(0);}}>{t('All organizations')}</button>
+       <button type="button" aria-pressed={queue==='pending'} onClick={()=>{setQueue('pending');setPage(0);}}>{t('Pending review')} <span>{counts.Pending}</span></button>
+      </div>
+      <div className="orgadmin-filters superadmin-filters">
+       <label className="search"><Search size={16}/><input aria-label={t('Search organizations')} placeholder={t('Search organizations')} value={query} onChange={event=>{setQuery(event.target.value);setPage(0);}}/></label>
+       <label>{t('Status')}<select value={statusFilter} onChange={event=>{setStatusFilter(event.target.value);setPage(0);}}><option value="All">{t('All statuses')}</option>{statuses.map(status=><option key={status} value={status}>{t(status)}</option>)}</select></label>
+      </div>
+      {loading?<div className="superadmin-inline-loading" role="status">{t('Refreshing organizations...')}</div>:
+       <div className="tablewrap superadmin-tablewrap">
+        <table>
+         <thead><tr>
+          <th>{t('Logo')}</th>{sortHeader('Organization','name')}<th>{t('Email')}</th>{sortHeader('Status','status')}{sortHeader('Plan','plan')}{sortHeader('Employee count','employeeCount')}{sortHeader('Created date','createdAt')}<th>{t('Details')}</th>
+         </tr></thead>
+         <tbody>{visible.map(org=><tr key={org.id}>
+          <td><span className="orgadmin-logo">{org.logo?<img src={org.logo} alt={t('Logo for {organization}',{organization:org.name})}/>:<Building2 size={16} aria-hidden="true"/>}</span></td>
+          <td><button type="button" className="orgadmin-org" onClick={()=>setSelected(org)}>{org.name}</button></td>
+          <td>{org.email||t('Not provided')}</td>
+          <td><span className={statusClass(org.status)}>{t(org.status)}</span></td>
+          <td>{t(org.plan||'Not provided')}</td>
+          <td>{Number(org.employeeCount)||0}</td>
+          <td>{displayDate(org.createdAt,t)}</td>
+          <td><button type="button" aria-label={t('View details for {organization}',{organization:org.name})} onClick={()=>setSelected(org)}>{t('Details')}</button></td>
+         </tr>)}</tbody>
+        </table>
+        {!visible.length&&<div className="empty">{t(filtered.length?'No organizations match your filters.':queue==='pending'?'No organizations are awaiting review.':'No organizations found.')}</div>}
+       </div>}
+      <div className="orgadmin-pagination">
+       <span>{t('Page {page} of {pages}',{page:page+1,pages:pageCount})} · {t('{count} organizations',{count:filtered.length})}</span>
+       <div><button type="button" aria-label={t('Previous page')} disabled={page===0} onClick={()=>setPage(value=>Math.max(0,value-1))}><ChevronLeft size={16}/></button><button type="button" aria-label={t('Next page')} disabled={page+1>=pageCount} onClick={()=>setPage(value=>Math.min(pageCount-1,value+1))}><ChevronRight size={16}/></button></div>
+      </div>
+     </section>
+
+     <section className="panel superadmin-audit-panel" aria-labelledby="platform-audit-title">
+      <div className="superadmin-section-title"><div><h2 id="platform-audit-title">{t('Platform Audit Log')}</h2><p>{t('Mock record of Super Admin actions. No email is sent from this demo.')}</p></div></div>
+      <div className="audit-controls superadmin-audit-controls">
+       <label className="search"><Search size={16}/><input aria-label={t('Search platform audit log')} placeholder={t('Search platform audit log')} value={auditQuery} onChange={event=>setAuditQuery(event.target.value)}/></label>
+       <label>{t('From')}<input type="date" value={auditFrom} onChange={event=>setAuditFrom(event.target.value)}/></label>
+       <label>{t('To')}<input type="date" value={auditTo} onChange={event=>setAuditTo(event.target.value)}/></label>
+       <button type="button" onClick={exportAudit} disabled={!auditFiltered.length}><Download size={15}/>{t('Export CSV')}</button>
+      </div>
+      {loading?<div className="superadmin-inline-loading" role="status">{t('Refreshing audit log...')}</div>:
+       <div className="tablewrap superadmin-tablewrap">
+        <table><thead><tr>{['Actor','Action','Target organization','Reason','Time'].map(label=><th key={label}>{t(label)}</th>)}</tr></thead>
+         <tbody>{auditFiltered.map(row=><tr key={row.id}><td>{t(row.actor)}</td><td>{t(row.action)}</td><td>{row.target}</td><td>{row.reason||t('Not provided')}</td><td>{displayDate(row.time,t,true)}</td></tr>)}</tbody>
+        </table>
+        {!auditFiltered.length&&<div className="empty">{t(auditRows.length?'No audit events match your filters.':'No platform actions recorded yet.')}</div>}
+       </div>}
+     </section>
+    </>}
   </>}
-  {selected&&<div className="modalback" onClick={()=>setSelected(null)}><section className="orgadmin-drawer" role="dialog" aria-modal="true" aria-labelledby="orgadmin-detail-title" onClick={event=>event.stopPropagation()}><div className="panelhead"><h2 id="orgadmin-detail-title">{t('Organization details')}</h2><button aria-label={t('Close details')} onClick={()=>setSelected(null)}><X size={18}/></button></div><div className="orgadmin-detailbody"><span className="orgadmin-logo orgadmin-logo-large">{selected.logo?<img src={selected.logo} alt=""/>:<Building2 size={23}/>}</span><h3>{selected.name}</h3><p>{selected.email}</p><dl>{[['Status',selected.status],['Plan',selected.plan],['Industry',selected.industry],['Phone',selected.contactNumber],['Address',selected.address],['Employees',selected.employeeCount||0],['Created',new Date(selected.createdAt).toLocaleString()],['Reason',selected.statusReason||'—']].map(([label,value])=><div key={label}><dt>{t(label)}</dt><dd>{t(String(value))}</dd></div>)}</dl><div className="orgadmin-actions">{actions(selected).map(status=><button key={status} className={status==='Rejected'?'orgadmin-danger':'primary'} onClick={()=>{setPendingAction({org:selected,status});setReason('');}}>{t(status==='Active'?selected.status==='Pending'?'Approve':'Activate':status==='Rejected'?'Reject':'Suspend')}</button>)}</div></div></section></div>}
-  {pendingAction&&<div className="modalback" onClick={()=>setPendingAction(null)}><section className="modal orgadmin-confirm" role="dialog" aria-modal="true" aria-labelledby="orgadmin-confirm-title" onClick={event=>event.stopPropagation()}><div className="panelhead"><h2 id="orgadmin-confirm-title">{t('Confirm {action}',{action:pendingAction.status})}</h2><button aria-label={t('Close confirmation')} onClick={()=>setPendingAction(null)}><X size={18}/></button></div><div className="orgadmin-confirm-body"><p>{t('Change {organization} to {status}?',{organization:pendingAction.org.name,status:pendingAction.status})}</p><label>{t('Reason (optional)')}<textarea value={reason} maxLength={500} onChange={event=>setReason(event.target.value)}/></label><div className="orgadmin-actions"><button onClick={()=>setPendingAction(null)}>{t('Cancel')}</button><button className="primary" onClick={confirmAction}>{t('Confirm')}</button></div></div></section></div>}
+
+  {selected&&superAdminPreview&&<div className="superadmin-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)setSelected(null);}}>
+   <section className="orgadmin-drawer superadmin-drawer" role="dialog" aria-modal="true" aria-labelledby="superadmin-detail-title" onKeyDown={event=>handleDialogKeyDown(event,()=>setSelected(null))}>
+   <div className="panelhead"><h2 id="superadmin-detail-title">{t('Organization details')}</h2><button type="button" autoFocus aria-label={t('Close organization details')} onClick={()=>setSelected(null)}><X size={18}/></button></div>
+    <div className="orgadmin-detailbody superadmin-detailbody">
+     <div className="superadmin-company-heading">
+      <span className="orgadmin-logo orgadmin-logo-large">{selected.logo?<img src={selected.logo} alt={t('Logo for {organization}',{organization:selected.name})}/>:<Building2 size={23} aria-hidden="true"/>}</span>
+      <div><h3>{selected.name}</h3><span className={statusClass(selected.status)}>{t(selected.status)}</span></div>
+     </div>
+     <dl className="superadmin-profile">
+      {[
+       ['Company email',selected.email],['Admin name',selected.adminName],['Admin email',selected.adminEmail],
+       ['Industry',selected.industry],['Contact phone',selected.contactNumber],['Address',selected.address],
+       ['Country',selected.country],['Employee count',Number(selected.employeeCount)||0],['Created date',displayDate(selected.createdAt,t)],
+       ['Employee limit',selected.employeeLimit===''?null:selected.employeeLimit],['Expiry date',selected.expiresAt||null]
+      ].map(([label,value])=><div key={label}><dt>{t(label)}</dt><dd>{value===null||value===undefined||value===''?t('Not provided'):String(value)}</dd></div>)}
+     </dl>
+     <section className="superadmin-plan-section" aria-labelledby="superadmin-plan-title">
+      <h3 id="superadmin-plan-title">{t('Plan controls')}</h3>
+      <form className="superadmin-plan-form" onSubmit={savePlan}>
+       <label>{t('Plan (Free or Pro)')}<select value={planForm.plan} onChange={event=>setPlanForm(current=>({...current,plan:event.target.value}))}>
+        {!['Free','Pro'].includes(selected.plan)&&<option value={selected.plan}>{t('Current plan: {plan}',{plan:selected.plan})}</option>}
+        <option value="Free">{t('Free')}</option><option value="Pro">{t('Pro')}</option>
+       </select></label>
+       <label>{t('Employee limit')}<input type="number" min="0" step="1" required value={planForm.employeeLimit} onChange={event=>setPlanForm(current=>({...current,employeeLimit:event.target.value}))}/></label>
+       <label>{t('Expiry date')}<input type="date" value={planForm.expiresAt} onChange={event=>setPlanForm(current=>({...current,expiresAt:event.target.value}))}/></label>
+       <label>{t('Change reason (optional)')}<textarea rows={2} maxLength={500} value={planForm.reason} onChange={event=>setPlanForm(current=>({...current,reason:event.target.value}))}/></label>
+       <button type="submit" className="primary" disabled={!canSavePlan||savingPlan}>{t(savingPlan?'Saving...':'Save plan controls')}</button>
+      </form>
+     </section>
+     <section className="superadmin-history" aria-labelledby="superadmin-history-title">
+      <h3 id="superadmin-history-title">{t('Status history')}</h3>
+      {selected.statusHistory?.length?<ol>{[...selected.statusHistory].reverse().map((entry,index)=><li key={`${entry.time}-${index}`}>
+       <span className="superadmin-history-dot" aria-hidden="true"/>
+       <div><strong>{t(entry.status)}</strong><p>{t('By {actor}',{actor:entry.actor})} · {displayDate(entry.time,t,true)}</p><p>{entry.reason||t('No reason provided.')}</p></div>
+      </li>)}</ol>:<p>{t('No status history recorded.')}</p>}
+     </section>
+     <div className="orgadmin-actions superadmin-status-actions">
+      {activeActions.map(status=><button type="button" key={status} className={status==='Rejected'?'orgadmin-danger':'primary'} onClick={()=>{setPendingAction({org:selected,status});setReason('');}}>
+       {actionLabel(status,selected.status,t)}
+      </button>)}
+     </div>
+    </div>
+   </section>
+  </div>}
+
+  {pendingAction&&superAdminPreview&&<div className="superadmin-overlay superadmin-confirm-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)setPendingAction(null);}}>
+   <section className="modal superadmin-confirm" role="dialog" aria-modal="true" aria-labelledby="superadmin-confirm-title" onKeyDown={event=>handleDialogKeyDown(event,()=>setPendingAction(null))}>
+    <div className="panelhead"><h2 id="superadmin-confirm-title">{t('Confirm {action}',{action:actionLabel(pendingAction.status,pendingAction.org.status,t)})}</h2><button type="button" aria-label={t('Close confirmation dialog')} onClick={()=>setPendingAction(null)}><X size={18}/></button></div>
+    <form className="superadmin-confirm-body" onSubmit={confirmAction}>
+     <p>{t('Change {organization} to {status}?',{organization:pendingAction.org.name,status:t(pendingAction.status)})}</p>
+     <label>{t(requiresReason?'Reason (required)':'Reason (optional)')}
+      <textarea autoFocus value={reason} maxLength={500} minLength={requiresReason?10:0} required={Boolean(requiresReason)} onChange={event=>setReason(event.target.value)} aria-describedby="superadmin-reason-help"/>
+     </label>
+     <small id="superadmin-reason-help">{t(requiresReason?'Enter at least 10 non-space characters.':'A reason will be recorded in the platform audit log.')}</small>
+     <section className="superadmin-email-preview" aria-label={t('Email preview')}>
+      <h3>{t('Email preview')}</h3><p><strong>{t('To')}:</strong> {preview.to||t('No organization email on file')}</p>
+      <p><strong>{t('Subject')}:</strong> {preview.subject}</p><p>{preview.message}</p>
+      <small>{t('Preview only. This mock does not send email.')}</small>
+     </section>
+     <div className="orgadmin-actions"><button type="button" onClick={()=>setPendingAction(null)}>{t('Cancel')}</button><button type="submit" className="primary" disabled={Boolean(requiresReason&&reason.trim().length<10)}>{t('Confirm')}</button></div>
+    </form>
+   </section>
+  </div>}
  </main>;
 }

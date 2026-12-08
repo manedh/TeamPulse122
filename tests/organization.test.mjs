@@ -10,6 +10,7 @@ globalThis.sessionStorage={
 
 const branding=await import('../src/utils/organizationBranding.js');
 const validation=await import('../src/utils/organizationValidation.js');
+const demo=await import('../src/data/organizationDemo.js');
 const organizations=await import('../src/data/organizationApi.js');
 
 test('brand tokens automatically choose AA-readable text for light and dark themes',()=>{
@@ -18,7 +19,17 @@ test('brand tokens automatically choose AA-readable text for light and dark them
   assert.ok(branding.contrastRatio(tokens['--brand'],tokens['--brand-contrast'])>=4.5);
   assert.ok(branding.getBrandTokens(color,'dark')['--brand-soft']);
  }
- assert.equal(branding.getBrandTokens('not-a-color')['--brand'],'#2563a6');
+ for(const theme of ['light','dark']){
+  assert.equal(branding.getBrandTokens(undefined,theme)['--brand'],'#e6007e');
+  assert.equal(branding.getBrandTokens('not-a-color',theme)['--brand'],'#e6007e');
+ }
+ assert.equal(branding.getBrandTokens('#5026a8')['--brand'],'#5026a8');
+ const properties=new Map(),removed=[];
+ const style={setProperty:(name,value)=>properties.set(name,value),removeProperty:name=>removed.push(name)};
+ branding.applyBrandTokens(style,undefined);
+ assert.ok(removed.includes('--brand'));
+ branding.applyBrandTokens(style,'#5026a8');
+ assert.equal(properties.get('--brand'),'#5026a8');
 });
 
 test('organization registration validates fields, password bytes, and consent',()=>{
@@ -43,8 +54,46 @@ test('registration remains pending and never stores admin passwords',async()=>{
   adminEmail:'taylor@example.test',password:'not-retained-password',confirmPassword:'not-retained-password'
  });
  assert.equal(registered.status,'Pending');
+ assert.equal(registered.brandColor,undefined);
  assert.equal(organizations.getOrganizationSession().activeOrganizationId,null);
- assert.equal(storage.get('teampulse-organization-demo').includes('not-retained-password'),false);
+ assert.equal(storage.get(demo.demoSessionStorageKey).includes('not-retained-password'),false);
+});
+
+test('registration survives sign-in and reload, then approval updates the stored organization status',async()=>{
+ await organizations.resetDemoData();
+ const registered=await organizations.registerOrganization({
+  name:'Persistent Registration Company',email:'persistent@example.test',industry:'Technology',
+  adminName:'Taylor Reed',adminEmail:'taylor@example.test',
+  password:'must-not-persist-this',confirmPassword:'must-not-persist-this'
+ });
+ const persisted=JSON.parse(storage.get(demo.demoSessionStorageKey));
+ assert.equal(persisted.version,2);
+ assert.equal(JSON.stringify(persisted).includes('must-not-persist-this'),false);
+ assert.equal((await organizations.listOrganizations()).find(item=>item.id===registered.id)?.status,'Pending');
+
+ organizations.clearOrganizationSession();
+ const afterReload=await organizations.listOrganizations();
+ assert.equal(afterReload.find(item=>item.id===registered.id)?.status,'Pending');
+
+ const approved=await organizations.changeSuperAdminOrganizationStatus(registered.id,'Active');
+ assert.equal(approved.status,'Active');
+ assert.equal((await organizations.getOrganization(registered.id)).status,'Active');
+ assert.equal((await organizations.listSuperAdminOrganizations()).find(item=>item.id===registered.id)?.status,'Active');
+
+ const rejectedRegistration=await organizations.registerOrganization({
+  name:'Rejected Registration Company',email:'rejected@example.test'
+ });
+ const rejected=await organizations.changeSuperAdminOrganizationStatus(
+  rejectedRegistration.id,'Rejected','Registration details were incomplete.'
+ );
+ assert.equal(rejected.status,'Rejected');
+ assert.equal((await organizations.getOrganization(rejectedRegistration.id)).status,'Rejected');
+ assert.equal((await organizations.listSuperAdminOrganizations()).find(item=>item.id===rejectedRegistration.id)?.status,'Rejected');
+
+ const restored=await organizations.resetDemoData();
+ assert.equal(restored.length,4);
+ assert.equal(restored.some(item=>item.id===registered.id||item.id===rejectedRegistration.id),false);
+ assert.equal((await organizations.listPlatformAuditLog()).length,0);
 });
 
 test('status transitions enforce approval and suspension rules',async()=>{

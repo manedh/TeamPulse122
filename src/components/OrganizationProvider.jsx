@@ -4,9 +4,9 @@ import {
  getOrganization,getOrganizationSession,listOrganizations,registerOrganization as register,
  setActiveOrganization,setOrganizationStatus as changeStatus,updateOrganization as update
 } from '../data/organizationApi.js';
-import {getBrandTokens} from '../utils/organizationBranding.js';
+import {applyBrandTokens} from '../utils/organizationBranding.js';
 
-const neutralOrganization={id:'teampulse-default',name:'TeamPulse',logo:'',brandColor:'#2563a6',status:'Active',plan:'Demo'};
+const neutralOrganization={id:'teampulse-default',name:'TeamPulse',logo:'',status:'Active',plan:'Demo',timezone:'Asia/Kolkata'};
 const unavailable=async()=>{throw new Error('Organization provider is unavailable.');};
 const OrganizationContext=createContext({
  organization:neutralOrganization,organizations:[],loading:false,selectOrganization:unavailable,
@@ -34,8 +34,7 @@ export default function OrganizationProvider({children}){
  },[]);
  useEffect(()=>{refresh().catch(error=>console.error('Unable to load demo organizations.',error));},[refresh]);
  useEffect(()=>{
-  const tokens=getBrandTokens(organization.brandColor,theme);
-  for(const [name,value] of Object.entries(tokens))document.documentElement.style.setProperty(name,value);
+  applyBrandTokens(document.documentElement.style,organization.brandColor,theme);
   document.documentElement.dataset.brandTheme=theme;
  },[organization.brandColor,theme]);
  const selectOrganization=useCallback(async id=>{

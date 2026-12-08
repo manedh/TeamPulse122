@@ -32,12 +32,12 @@ test('Leave Report metrics and CSV export use only the filtered rows and neutral
  assert.match(csv,/"Employee name","Employee ID"/);assert.match(csv,/'=IMPORTXML\(""bad""\)/);assert.match(csv,/\r\n/);
 });
 
-test('Leave Report and existing Messages and Meetings entry points remain connected',()=>{
+test('Leave Report and existing Messages entry points remain connected with meetings outside Overview',()=>{
  const app=fs.readFileSync('src/App.jsx','utf8'),messages=fs.readFileSync('src/pages/Messages.jsx','utf8'),messenger=fs.readFileSync('src/components/Messenger.jsx','utf8'),overview=fs.readFileSync('src/pages/Overview.jsx','utf8');
  assert.match(app,/Leave Report':'\/leave-report'/);assert.match(app,/page==='Leave Report'&&<LeaveReport role=\{role\}/);
  assert.match(app,/request\('sessionActivity'\)/);assert.match(app,/pointerdown','pointermove','keydown'/);
  assert.match(messages,/<Messenger me=\{me\}/);assert.match(messenger,/messageSnapshot/);assert.match(messenger,/sendMessage/);
- assert.match(overview,/Morning meeting/);assert.match(overview,/EOD meeting/);assert.match(overview,/https:\/\/meet\.google\.com\//);
+ assert.match(overview,/OverviewMeetings/);assert.doesNotMatch(overview,/Morning meeting|EOD meeting|qzq-pprw-gbh|eed-ahct-hqz|meet\.google\.com/);
 });
 
 test('Apps Script deployment preserves every scope and web-app setting from the supplied backup manifest',()=>{

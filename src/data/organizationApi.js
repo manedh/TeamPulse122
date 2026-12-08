@@ -1,8 +1,10 @@
 import {
  activateDemoWorkspace,deactivateDemoWorkspace,createDemoSession,getDemoWorkspace,
- clearDemoSession,getSampleOrganizations,readDemoSession,registerDemoOrganization,saveDemoSession,
+ clearDemoSession,getSampleOrganizations,getSeededMeetings,readDemoSession,registerDemoOrganization,saveDemoSession,
  selectDemoOrganization
 } from './organizationDemo.js';
+import {validateMeeting} from '../utils/meetings.js';
+import {validateSuperAdminStatusChange} from '../utils/superAdmin.js';
 
 const transitions={
  Pending:new Set(['Active','Rejected']),
@@ -17,6 +19,8 @@ const mockAuditRows=[
 ];
 const clone=value=>JSON.parse(JSON.stringify(value));
 const initialOrganizations=()=>getSampleOrganizations();
+const platformAuditStorageKey='teampulse-platform-audit-v1';
+const legacyPlatformAuditStorageKey='teampulse-platform-audit';
 function persistOrganizations(organizations,activeOrganizationId=null){
  const current=readDemoSession();
  const active=organizations.some(org=>org.id===activeOrganizationId)?activeOrganizationId:
@@ -27,8 +31,9 @@ function persistOrganizations(organizations,activeOrganizationId=null){
 }
 function withDefaults(organization){
  return {
-  status:'Active',plan:'Team',brandColor:'#2563a6',createdAt:'2026-01-01T00:00:00.000Z',
-  employeeCount:4,...organization
+  status:'Active',plan:'Team',createdAt:'2026-01-01T00:00:00.000Z',timezone:'Asia/Kolkata',
+  employeeCount:4,...organization,
+  meetings:organization.meetings===undefined?getSeededMeetings(organization.id):organization.meetings
  };
 }
 export async function listOrganizations(){
@@ -36,13 +41,23 @@ export async function listOrganizations(){
  return clone((session?.organizations?.length?session.organizations:initialOrganizations()).map(withDefaults));
 }
 export async function getOrganization(id){
- return (await listOrganizations()).find(organization=>organization.id===id)||null;
+ return (await listOrganizations()).find(organization=>organization.id===id)||
+  (id==='teampulse-default'?withDefaults({id,name:'TeamPulse',email:''}):null);
 }
 export function getOrganizationSession(){
  return readDemoSession();
 }
 export function clearOrganizationSession(){
+ const session=readDemoSession();
+ if(session)saveDemoSession(createDemoSession(session.organizations,null));
+ deactivateDemoWorkspace();
+}
+export async function resetDemoData(){
  clearDemoSession();
+ sessionStorage.removeItem(platformAuditStorageKey);
+ sessionStorage.removeItem(legacyPlatformAuditStorageKey);
+ deactivateDemoWorkspace();
+ return listOrganizations();
 }
 export async function registerOrganization(details){
  const organizations=await listOrganizations();
@@ -56,7 +71,6 @@ export async function registerOrganization(details){
  if(!organization)throw new Error('The organization registration could not be completed.');
  organization.status='Pending';
  organization.plan='Starter';
- organization.brandColor=details.brandColor||'#2563a6';
  organization.createdAt=new Date().toISOString();
  organization.employeeCount=0;
  saveDemoSession(createDemoSession(updated.organizations,null));
@@ -74,6 +88,53 @@ export async function updateOrganization(id,changes){
  organizations[index]={...organizations[index],...changes,id,status:organizations[index].status};
  persistOrganizations(organizations);
  return clone(organizations[index]);
+}
+export async function listMeetings(organizationId){
+ if(!organizationId)throw new Error('Choose an organization to list meetings.');
+ const organization=await getOrganization(organizationId);
+ if(!organization&&organizationId==='teampulse-default')return [];
+ if(!organization)throw new Error('Organization not found.');
+ return clone((organization.meetings||[]).filter(meeting=>meeting.organizationId===organizationId));
+}
+export async function saveMeeting(organizationId,meeting){
+ if(!organizationId)throw new Error('Choose an organization to save a meeting.');
+ const validationError=validateMeeting(meeting);
+ if(validationError)throw new Error(validationError);
+ let organization=await getOrganization(organizationId);
+ if(!organization&&organizationId==='teampulse-default'){
+  organization=await updateOrganization(organizationId,{name:'TeamPulse',timezone:'Asia/Kolkata'});
+ }
+ if(!organization)throw new Error('Organization not found.');
+ const meetings=organization.meetings||[];
+ const existing=meeting.id&&meetings.find(item=>item.id===meeting.id);
+ if(meeting.id&&!existing)throw new Error('Meeting not found in this organization.');
+ const saved={
+  ...meeting,
+  id:existing?.id||globalThis.crypto?.randomUUID?.()||`meeting-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
+  organizationId,
+  enabled:meeting.enabled!==false,
+  title:String(meeting.title).trim(),
+  description:String(meeting.description||'').trim(),
+  timeZone:String(meeting.timeZone).trim(),
+  url:String(meeting.url).trim(),
+  daysOfWeek:[...new Set(meeting.daysOfWeek.map(Number))].sort((a,b)=>a-b),
+  departments:[...new Set((meeting.departments||[]).map(value=>value.trim()).filter(Boolean))]
+ };
+ await updateOrganization(organizationId,{meetings:existing?meetings.map(item=>item.id===existing.id?saved:item):[...meetings,saved]});
+ return clone(saved);
+}
+export async function deleteMeeting(organizationId,meetingId){
+ if(!organizationId||!meetingId)throw new Error('Choose a meeting to delete.');
+ const organization=await getOrganization(organizationId);
+ if(!organization)throw new Error('Organization not found.');
+ const meetings=organization.meetings||[];
+ if(!meetings.some(meeting=>meeting.organizationId===organizationId&&meeting.id===meetingId)){
+  throw new Error('Meeting not found in this organization.');
+ }
+ await updateOrganization(organizationId,{
+  meetings:meetings.filter(meeting=>meeting.organizationId!==organizationId||meeting.id!==meetingId)
+ });
+ return {id:meetingId,organizationId};
 }
 export async function setOrganizationStatus(id,status,reason=''){
  if(!['Pending','Active','Suspended','Rejected'].includes(status)){
@@ -109,4 +170,126 @@ export async function getAuditLog(){
 }
 export async function getSuperAdminRole(){
  return {role:'Super Admin',mock:true};
+}
+
+function platformOrganizationView(organization){
+ const initialHistory=[{
+  status:organization.status,
+  actor:organization.status==='Pending'?'Organization registration':'System',
+  time:organization.createdAt,
+  reason:organization.statusReason||(organization.status==='Pending'?'Registration awaiting review.':'Initial mock organization status.')
+ }];
+ const statusHistory=Array.isArray(organization.statusHistory)
+  ?organization.statusHistory.map(entry=>({
+   status:String(entry.status||''),actor:String(entry.actor||''),time:String(entry.time||''),reason:String(entry.reason||'')
+  }))
+  :initialHistory;
+ return {
+  id:organization.id,
+  name:organization.name,
+  email:organization.email||'',
+  status:organization.status,
+  plan:organization.plan,
+  employeeCount:Number(organization.employeeCount)||0,
+  createdAt:organization.createdAt,
+  logo:organization.logo||'',
+  adminName:organization.adminName||organization.contactPerson||'',
+  adminEmail:organization.adminEmail||organization.email||'',
+  industry:organization.industry||'',
+  contactNumber:organization.contactNumber||'',
+  address:organization.address||'',
+  country:organization.country||'',
+  employeeLimit:organization.employeeLimit??'',
+  expiresAt:organization.expiresAt||'',
+  statusReason:organization.statusReason||'',
+  statusHistory
+ };
+}
+
+function readPlatformAudit(){
+ let raw=sessionStorage.getItem(platformAuditStorageKey);
+ const migrating=!raw;
+ if(migrating)raw=sessionStorage.getItem(legacyPlatformAuditStorageKey);
+ if(!raw)return [];
+ const rows=JSON.parse(raw);
+ if(!Array.isArray(rows))throw new Error('Platform audit log data is invalid.');
+ if(migrating)sessionStorage.setItem(platformAuditStorageKey,JSON.stringify(rows));
+ return rows;
+}
+
+function appendPlatformAudit({organization,action,reason='',time=new Date().toISOString()}){
+ const rows=readPlatformAudit();
+ const entry={
+  id:globalThis.crypto?.randomUUID?.()||`platform-audit-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
+  actor:'Platform Admin',
+  action,
+  target:organization.name,
+  organizationId:organization.id,
+  reason:String(reason||''),
+  time
+ };
+ sessionStorage.setItem(platformAuditStorageKey,JSON.stringify([...rows,entry]));
+ return entry;
+}
+
+export async function listSuperAdminOrganizations(){
+ return (await listOrganizations()).map(platformOrganizationView);
+}
+
+export async function listPlatformAuditLog(){
+ return clone(readPlatformAudit().slice().reverse().sort((left,right)=>right.time.localeCompare(left.time)));
+}
+
+export async function changeSuperAdminOrganizationStatus(organizationId,nextStatus,reason=''){
+ const organizations=await listOrganizations();
+ const index=organizations.findIndex(organization=>organization.id===organizationId);
+ if(index<0)throw new Error('Organization not found.');
+ const current=organizations[index];
+ const normalizedReason=String(reason||'').trim();
+ const validationError=validateSuperAdminStatusChange(current.status,nextStatus,normalizedReason);
+ if(validationError)throw new Error(validationError);
+ if(normalizedReason.length>500)throw new Error('Reason must be 500 characters or fewer.');
+ const time=new Date().toISOString();
+ const history=Array.isArray(current.statusHistory)?current.statusHistory:platformOrganizationView(current).statusHistory;
+ const actionReason=normalizedReason||(nextStatus==='Active'?
+  (current.status==='Pending'?'Registration approved.':'Organization reactivated.'):
+  `Organization ${nextStatus.toLowerCase()}.`);
+ const updated={
+  ...current,status:nextStatus,statusReason:actionReason,
+  statusHistory:[...history,{status:nextStatus,actor:'Platform Admin',time,reason:actionReason}]
+ };
+ organizations[index]=updated;
+ persistOrganizations(organizations);
+ const action=nextStatus==='Active'?(current.status==='Pending'?'Approved':'Activated'):nextStatus;
+ appendPlatformAudit({organization:updated,action,reason:actionReason,time});
+ return platformOrganizationView(updated);
+}
+
+export async function updateSuperAdminPlan(organizationId,{plan,employeeLimit,expiresAt='',reason=''}={}){
+ if(!['Free','Pro'].includes(plan))throw new Error('Choose a Free or Pro plan.');
+ if(employeeLimit===''||employeeLimit===null||employeeLimit===undefined)throw new Error('Employee limit is required.');
+ const limit=Number(employeeLimit);
+ if(!Number.isSafeInteger(limit)||limit<0)throw new Error('Employee limit must be a non-negative whole number.');
+ const expiry=String(expiresAt||'').trim();
+ if(expiry){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(expiry))throw new Error('Enter a valid expiry date.');
+  const parsedExpiry=new Date(`${expiry}T00:00:00.000Z`);
+  if(Number.isNaN(parsedExpiry.getTime())||parsedExpiry.toISOString().slice(0,10)!==expiry)throw new Error('Enter a valid expiry date.');
+ }
+ const organizations=await listOrganizations();
+ const index=organizations.findIndex(organization=>organization.id===organizationId);
+ if(index<0)throw new Error('Organization not found.');
+ const normalizedReason=String(reason||'').trim();
+ if(normalizedReason.length>500)throw new Error('Reason must be 500 characters or fewer.');
+ const updated={
+  ...organizations[index],plan,employeeLimit:limit,expiresAt:expiry,
+  statusHistory:organizations[index].statusHistory
+ };
+ organizations[index]=updated;
+ persistOrganizations(organizations);
+ appendPlatformAudit({
+  organization:updated,action:'Plan controls updated',
+  reason:normalizedReason||'Plan, employee limit, and expiry updated.'
+ });
+ return platformOrganizationView(updated);
 }

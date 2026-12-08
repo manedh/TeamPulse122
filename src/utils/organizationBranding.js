@@ -16,12 +16,19 @@ export const contrastRatio=(first,second)=>{
  const [lighter,darker]=[luminance(a),luminance(b)].sort((left,right)=>right-left);
  return (lighter+.05)/(darker+.05);
 };
-export function getBrandTokens(brandColor='#2563a6',theme='light'){
- const rgb=parseHex(brandColor)||parseHex('#2563a6');
+export function getBrandTokens(brandColor='#e6007e',theme='light'){
+ const rgb=parseHex(brandColor)||parseHex('#e6007e');
  const brand=toHex(rgb);
  const contrast=contrastRatio(brand,'#ffffff')>=4.5?'#ffffff':'#111827';
  const soft=theme==='dark'
   ?toHex(rgb.map(channel=>channel*.26+18))
   :toHex(rgb.map(channel=>channel*.12+255*.88));
  return {'--brand':brand,'--brand-contrast':contrast,'--brand-soft':soft};
+}
+export function applyBrandTokens(style,brandColor,theme='light'){
+ const tokens=getBrandTokens(brandColor,theme);
+ for(const [name,value] of Object.entries(tokens)){
+  if(name==='--brand'&&!parseHex(brandColor)){style.removeProperty(name);continue;}
+  style.setProperty(name,value);
+ }
 }

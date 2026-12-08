@@ -47,6 +47,27 @@ test('demo workspaces isolate data by organization and restore it when switching
  assert.equal(demo.getDemoWorkspace(back).organization.name,'GRITZNOVA');
 });
 
+test('organization Admin can manage local demo invitations without sending email',async()=>{
+ const session=demo.createDemoSession(demo.getSampleOrganizations(),'gritznova');
+ demo.activateDemoWorkspace(session);
+ const invitation={employeeName:'Invited Teammate',email:'invitee@example.test',department:'Software Developer',designation:'Engineer',role:'Employee'};
+ const created=await client.request('inviteEmployee',invitation);
+ assert.equal(created.invitation.status,'Invited');
+ assert.equal(created.invitation.organizationId,'gritznova');
+ assert.equal('tokenHash' in created.invitation,false);
+ assert.equal((await client.request('listInvitations')).invitations.length,1);
+
+ const resent=await client.request('resendInvitation',{id:created.invitation.id});
+ assert.equal(resent.invitation.status,'Invited');
+ const cancelled=await client.request('cancelInvitation',{id:created.invitation.id});
+ assert.equal(cancelled.invitation.status,'Cancelled');
+
+ const otherOrganization=demo.selectDemoOrganization(session,'abc-technologies');
+ assert.equal((await client.request('listInvitations')).invitations.length,0);
+ demo.selectDemoOrganization(otherOrganization,'gritznova');
+ assert.equal((await client.request('listInvitations')).invitations.length,1);
+});
+
 test('unsupported demo actions fail explicitly and do not call the real API',async()=>{
  demo.activateDemoWorkspace(demo.createDemoSession(demo.getSampleOrganizations(),'gritznova'));
  await assert.rejects(client.request('unknownBackendAction'),/does not support/);

@@ -31,7 +31,7 @@ export default function OrganizationRegistration({organizations=[],onRegister,on
   if(Object.keys(nextErrors).length||busy)return;
   setBusy(true);
   try{
-   await onRegister({...values,logo:logoPreview,brandColor:'#2563a6'});
+   await onRegister({...values,logo:logoPreview});
    setRegistered(true);
    form.reset();
   }catch(error){setErrors({form:error.message||'Registration could not be completed. Please try again.'});}

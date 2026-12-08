@@ -49,6 +49,191 @@ function setInitialPassword_(u,p){
  append_('credentials',{id:Utilities.getUuid(),employeeId:e.id,email:e.email.toLowerCase(),passwordHash:hashPassword_(p.password),failedAttempts:0,lockedUntil:'',created:new Date().toISOString(),lastLogin:''});audit_(u.id,'setInitialPassword',e.id);
 }
 
+const invitationInvalidMessage_='This invitation link is invalid or expired. Request a new invitation.';
+const invitationDaysValid_=7;
+function invitationCompanyName_(){return 'Sawai Associates';}
+function invitationToken_(){
+ const token=[Utilities.getUuid(),Utilities.getUuid(),Utilities.getUuid()].join('').replace(/-/g,'').toLowerCase();
+ require_(/^[a-f0-9]{96}$/.test(token),'Unable to create a secure invitation. Please try again.');
+ return token;
+}
+function constantTimeEqual_(left,right){
+ if(typeof left!=='string'||typeof right!=='string'||left.length!==right.length)return false;
+ let difference=0;
+ for(let index=0;index<left.length;index++)difference|=left.charCodeAt(index)^right.charCodeAt(index);
+ return difference===0;
+}
+function invitationRateLimit_(scope,identity,maximum){
+ const props=PropertiesService.getScriptProperties(),key='INVITATION_RATE_'+scope+'_'+digest_(String(identity));
+ let bucket;try{bucket=JSON.parse(props.getProperty(key)||'null');}catch{}
+ const now=Date.now();
+ if(!bucket||!Number.isFinite(bucket.start)||!Number.isFinite(bucket.count)||now-bucket.start>=900000)bucket={start:now,count:0};
+ require_(bucket.count<maximum,'Too many invitation requests. Please try again later.');
+ bucket.count++;props.setProperty(key,JSON.stringify(bucket));
+}
+function invitationActionLimit_(action,user,email){
+ invitationRateLimit_('USER_'+action,user.id,20);
+ if(email)invitationRateLimit_('EMAIL_'+action,email,10);
+}
+function invitationPublicLimit_(action,token,email){
+ invitationRateLimit_('TOKEN_'+action,digest_(token),30);
+ if(email)invitationRateLimit_('EMAIL_'+action,email,15);
+}
+function invitationPayload_(p,keys,message){
+ require_(p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).every(key=>keys.includes(key)),message||'Invalid invitation request.');
+}
+function invitationError_(){const error=new Error(invitationInvalidMessage_);error.code='INVALID_INVITATION';return error;}
+function findInvitationByToken_(token){
+ if(typeof token!=='string'||!/^[a-f0-9]{96}$/i.test(token))return null;
+ const candidate=digest_(token.toLowerCase());let match=null;
+ for(const invitation of rows_('invitations'))if(constantTimeEqual_(candidate,String(invitation.tokenHash||'')))match=invitation;
+ return match;
+}
+function expireInvitation_(invitation,now){
+ const expires=Date.parse(invitation.expires);
+ if(invitation.status!=='Invited'||Number.isFinite(expires)&&expires>now)return invitation;
+ invitation.status='Expired';invitation.tokenHash='';updateRaw_('invitations',invitation);audit_('system','invitationExpired',invitation.id);
+ return invitation;
+}
+function refreshExpiredInvitations_(){
+ const now=Date.now();
+ return rows_('invitations').map(invitation=>expireInvitation_(invitation,now));
+}
+function publicInvitation_(invitation){
+ const inviter=rows_('employees').find(employee=>employee.id===invitation.invitedBy);
+ return {id:invitation.id,employeeName:invitation.employeeName,email:invitation.email,department:invitation.department,designation:invitation.designation,role:invitation.role,expires:invitation.expires,status:invitation.status,invitedBy:invitation.invitedBy,invitedByName:inviter?inviter.name:'',created:invitation.created,acceptedAt:invitation.acceptedAt,organizationId:invitation.organizationId||''};
+}
+function listInvitations_(user){
+ require_(['Admin','HR'].includes(user.role),'Only Admin and HR can view invitations.');
+ invitationActionLimit_('list',user);
+ const privileged=user.role==='Admin',invitations=refreshExpiredInvitations_()
+  .filter(invitation=>privileged||!['Admin','HR'].includes(invitation.role))
+  .sort((left,right)=>String(right.created).localeCompare(String(left.created)))
+  .map(publicInvitation_);
+ return {invitations};
+}
+function invitationEmailHtml_(invitation,inviter,companyName,url){
+ const escape=value=>String(value||'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+ return `<div style="background:#fdf2f8;padding:30px 12px;font-family:Arial,sans-serif;color:#374151">
+  <div style="max-width:560px;margin:auto;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #fbcfe8">
+   <div style="background:linear-gradient(135deg,#9d174d,#db2777);padding:32px;text-align:center;color:white">
+    <h1 style="margin:0;font-size:34px">TeamPulse</h1>
+    <p style="letter-spacing:4px;font-size:12px">${escape(companyName).toUpperCase()}</p>
+    <p style="font-size:13px;margin-bottom:0">People. Progress. Together.</p>
+   </div>
+   <div style="padding:30px">
+    <h2 style="text-align:center;color:#111827">You're invited to join TeamPulse</h2>
+    <p>Hello ${escape(invitation.employeeName)},</p>
+    <p style="line-height:1.7">${escape(inviter)} invited you to join ${escape(companyName)} on TeamPulse.</p>
+    <div style="text-align:center;margin:28px 0"><a href="${escape(url)}" style="display:inline-block;background:linear-gradient(135deg,#9d174d,#db2777);color:#ffffff;text-decoration:none;padding:14px 24px;border-radius:10px;font-weight:bold">Accept invitation and join TeamPulse</a></div>
+    <p style="font-size:13px;color:#6b7280;line-height:1.7">This invitation expires in 7 days. If this invitation was not meant for you, ignore this email.</p>
+    <p style="margin-top:28px">Best regards,<br><br><strong style="color:#be185d">TeamPulse Team</strong><br>${escape(companyName)}</p>
+   </div>
+   <div style="background:#111827;color:#ffffff;text-align:center;padding:25px">
+    <h3 style="margin:0">TeamPulse</h3>
+    <p style="font-size:12px;color:#d1d5db">Built for people. Designed for progress.</p>
+    <p style="font-size:11px;color:#9ca3af">This is an automated invitation email. Please do not reply.</p>
+   </div>
+  </div>
+ </div>`;
+}
+function sendInvitationEmail_(invitation,token,user){
+ try{
+  require_(MailApp.getRemainingDailyQuota()>0,'Daily email quota is exhausted.');
+  const serviceUrl=ScriptApp.getService().getUrl();
+  require_(typeof serviceUrl==='string'&&/^https:\/\//i.test(serviceUrl),'Invitation links are unavailable. Contact your administrator.');
+  const separator=serviceUrl.includes('?')?'&':'?',url=serviceUrl+separator+'page=accept-invitation#'+token;
+  const inviter=rows_('employees').find(employee=>employee.id===user.id),companyName=invitationCompanyName_();
+  const body='Hello '+invitation.employeeName+',\n\n'+(inviter?inviter.name:'Your TeamPulse administrator')+' invited you to join '+companyName+' on TeamPulse.\n\nAccept invitation and join TeamPulse: '+url+'\n\nThis invitation expires in 7 days. Ignore this email if it was not meant for you.';
+  MailApp.sendEmail({to:invitation.email,subject:'Invitation to join TeamPulse - '+companyName,body,htmlBody:invitationEmailHtml_(invitation,inviter?inviter.name:'Your TeamPulse administrator',companyName,url),name:'TeamPulse | '+companyName});
+ }catch(error){
+  audit_(user.id,'invitationEmailFailed',invitation.id);
+  throw Error('The invitation was saved, but the email could not be sent. It remains available to resend.');
+ }
+}
+function inviteEmployee_(user,p){
+ require_(['Admin','HR'].includes(user.role),'Only Admin and HR can invite employees.');
+ invitationPayload_(p,['employeeName','email','department','designation','role']);
+ const email=email_(p.email);
+ invitationActionLimit_('invite',user,email);
+ require_(user.role==='Admin'||['Employee','Team Leader'].includes(p.role),'Only Admin can invite HR or Admin.');
+ require_(typeof p.employeeName==='string'&&p.employeeName.trim().length>=2&&p.employeeName.trim().length<=150,'Enter a full name between 2 and 150 characters.');
+ require_(typeof p.department==='string'&&p.department.trim().length>=2&&p.department.trim().length<=150,'Enter a valid department.');
+ require_(typeof p.designation==='string'&&p.designation.trim().length>=2&&p.designation.trim().length<=150,'Enter a valid designation.');
+ require_(['Employee','Team Leader','HR','Admin'].includes(p.role),'Choose a valid role.');
+ refreshExpiredInvitations_();
+ const alreadyHasAccount=rows_('employees').some(employee=>String(employee.email).trim().toLowerCase()===email)||rows_('credentials').some(credential=>String(credential.email).trim().toLowerCase()===email);
+ require_(!alreadyHasAccount,'This email address cannot be invited.');
+ require_(!rows_('invitations').some(invitation=>invitation.email===email&&invitation.status==='Invited'),'An invitation is already pending for this email.');
+ const now=new Date(),created=now.toISOString(),invitation={id:Utilities.getUuid(),employeeName:p.employeeName.trim(),email,department:p.department.trim(),designation:p.designation.trim(),role:p.role,tokenHash:'',expires:new Date(now.getTime()+invitationDaysValid_*86400000).toISOString(),status:'Invited',invitedBy:user.id,created,acceptedAt:'',organizationId:''};
+ const token=invitationToken_();
+ invitation.tokenHash=digest_(token);
+ appendRaw_('invitations',invitation);audit_(user.id,'inviteEmployee',invitation.id);
+ sendInvitationEmail_(invitation,token,user);
+ return {invitation:publicInvitation_(invitation)};
+}
+function invitationForManager_(user,p,action){
+ invitationPayload_(p,['id'],'Invalid invitation request.');
+ require_(typeof p.id==='string'&&p.id.length>0&&p.id.length<=100,'Invitation not found.');
+ const invitation=rows_('invitations').find(row=>row.id===p.id);
+ require_(invitation,'Invitation not found.');
+ require_(['Admin','HR'].includes(user.role),'Only Admin and HR can manage invitations.');
+ require_(user.role==='Admin'||!['Admin','HR'].includes(invitation.role),'Only Admin can manage privileged invitations.');
+ invitationActionLimit_(action,user,invitation.email);
+ return invitation;
+}
+function resendInvitation_(user,p){
+ let invitation=invitationForManager_(user,p,'resend');
+ invitation=expireInvitation_(invitation,Date.now());
+ require_(['Invited','Expired'].includes(invitation.status),'Only pending or expired invitations can be resent.');
+ const now=new Date(),token=invitationToken_();
+ invitation.status='Invited';invitation.tokenHash=digest_(token);invitation.expires=new Date(now.getTime()+invitationDaysValid_*86400000).toISOString();
+ updateRaw_('invitations',invitation);audit_(user.id,'resendInvitation',invitation.id);
+ sendInvitationEmail_(invitation,token,user);
+ return {invitation:publicInvitation_(invitation)};
+}
+function cancelInvitation_(user,p){
+ let invitation=invitationForManager_(user,p,'cancel');
+ invitation=expireInvitation_(invitation,Date.now());
+ require_(invitation.status==='Invited','Only pending invitations can be cancelled.');
+ invitation.status='Cancelled';invitation.tokenHash='';updateRaw_('invitations',invitation);audit_(user.id,'cancelInvitation',invitation.id);
+ return {invitation:publicInvitation_(invitation)};
+}
+function getInvitation_(p){
+ invitationPayload_(p,['token']);
+ const token=typeof p.token==='string'?p.token:'';
+ invitationPublicLimit_('get',token);
+ const invitation=findInvitationByToken_(token);
+ if(!invitation)throw invitationError_();
+ invitationPublicLimit_('get',token,invitation.email);
+ const current=expireInvitation_(invitation,Date.now());
+ if(current.status!=='Invited')throw invitationError_();
+ audit_('public','viewInvitation',current.id);
+ return {employeeName:current.employeeName,email:current.email,companyName:invitationCompanyName_()};
+}
+function acceptInvitation_(p){
+ invitationPayload_(p,['token','newPassword','confirmPassword']);
+ const token=typeof p.token==='string'?p.token:'';
+ invitationPublicLimit_('accept',token);
+ const invitation=findInvitationByToken_(token);
+ if(!invitation)throw invitationError_();
+ invitationPublicLimit_('accept',token,invitation.email);
+ const now=Date.now(),current=expireInvitation_(invitation,now);
+ if(current.status!=='Invited')throw invitationError_();
+ const email=String(current.email).trim().toLowerCase();
+ if(rows_('employees').some(employee=>String(employee.email).trim().toLowerCase()===email)||rows_('credentials').some(credential=>String(credential.email).trim().toLowerCase()===email))throw invitationError_();
+ require_(['Employee','Team Leader','HR','Admin'].includes(current.role),invitationInvalidMessage_);
+ password_(p.newPassword);
+ require_(p.newPassword===p.confirmPassword,'Passwords do not match.');
+ const created=new Date(now).toISOString(),employee={id:Utilities.getUuid(),name:current.employeeName,email,role:current.role,department:current.department,designation:current.designation,status:'Active',created,joiningDate:Utilities.formatDate(new Date(now),'Asia/Kolkata','yyyy-MM-dd'),phone:'',photo:'',employeeCode:'',reportingManagerId:''};
+ const passwordHash=hashPassword_(p.newPassword),sessionToken=invitationToken_();
+ append_('employees',employee);
+ append_('credentials',{id:Utilities.getUuid(),employeeId:employee.id,email,passwordHash,failedAttempts:0,lockedUntil:'',created,lastLogin:''});
+ append_('sessions',{id:Utilities.getUuid(),employeeId:employee.id,tokenHash:digest_(sessionToken),expires:new Date(now+SESSION_IDLE_TIMEOUT_MS).toISOString(),revoked:'',created});
+ current.status='Accepted';current.acceptedAt=created;current.tokenHash='';updateRaw_('invitations',current);
+ audit_(employee.id,'acceptInvitation',current.id);
+ return {token:sessionToken,user:publicUser_(employee),db:state_(employee)};
+}
 
 const resetRequestMessage_='If an eligible account matches this email, a 6-digit password reset code will be sent. Check your inbox and spam folder. You can request another code after 60 seconds.';
 const resetOtpErrorMessage_='The verification code is invalid or expired. Request a new code.';
