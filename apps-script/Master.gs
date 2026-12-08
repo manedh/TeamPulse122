@@ -6,6 +6,7 @@ const MASTER_SCHEMAS_ = {
  PlatformAudit: ['id','actor','action','target','details','createdAt'],
  TenantSessions: ['tokenHash','organizationId','expires','createdAt','kind']
 };
+const MIGRATION_PREFLIGHT_CACHE_KEY_='MIGRATE_ORG1_PREFLIGHT';
 
 function masterSpreadsheet_() {
  const properties=PropertiesService.getScriptProperties(), configured=properties.getProperty('MASTER_SPREADSHEET_ID');
@@ -106,9 +107,37 @@ function expireTenantSession_(tokenHash) {
  for(let i=1;i<rows.length;i++)if(rows[i][0]===tokenHash&&rows[i][4]==='session')sheet.getRange(i+1,3,1,1).setValues([['1970-01-01T00:00:00.000Z']]);
 }
 
+function migrationPreflightIdentity_() {
+ const properties=PropertiesService.getScriptProperties(),masterId=properties.getProperty('MASTER_SPREADSHEET_ID'),sourceId=properties.getProperty('SPREADSHEET_ID'),allowlist=properties.getProperty('TEST_RESOURCE_ALLOWLIST')||'';
+ require_(typeof masterId==='string'&&masterId.trim()&&typeof sourceId==='string'&&sourceId.trim(),'Set MASTER_SPREADSHEET_ID and SPREADSHEET_ID before running the migration.');
+ let scriptId='';if(typeof ScriptApp!=='undefined'&&typeof ScriptApp.getScriptId==='function')scriptId=ScriptApp.getScriptId();
+ return {masterSpreadsheetId:masterId.trim(),sourceSpreadsheetId:sourceId.trim(),scriptId,allowlist,fingerprint:digest_([masterId.trim(),sourceId.trim(),scriptId,allowlist].join('\n'))};
+}
+
+function clearMigrationPreflight_() {
+ CacheService.getScriptCache().remove(MIGRATION_PREFLIGHT_CACHE_KEY_);
+}
+
+function rememberSuccessfulMigrationDryRun_(report) {
+ const cache=CacheService.getScriptCache();
+ if(!report||report.blocked){cache.remove(MIGRATION_PREFLIGHT_CACHE_KEY_);return;}
+ const identity=migrationPreflightIdentity_();
+ cache.put(MIGRATION_PREFLIGHT_CACHE_KEY_,JSON.stringify({...identity,completedAt:Date.now()}),1800);
+}
+
+function consumeSuccessfulMigrationDryRun_() {
+ const cache=CacheService.getScriptCache(),raw=cache.get(MIGRATION_PREFLIGHT_CACHE_KEY_);
+ require_(raw,'Run migrateDryRun() successfully before applying the migration.');
+ let previous;try{previous=JSON.parse(raw);}catch(_){throw Error('Migration dry-run preflight is invalid. Run migrateDryRun() again.');}
+ const current=migrationPreflightIdentity_(),age=Date.now()-Number(previous.completedAt);
+ require_(previous.fingerprint===current.fingerprint&&previous.masterSpreadsheetId===current.masterSpreadsheetId&&previous.sourceSpreadsheetId===current.sourceSpreadsheetId&&Number.isFinite(age)&&age>=0&&age<=30*60*1000,'A successful dry run for these spreadsheet IDs is required within the last 30 minutes.');
+ cache.remove(MIGRATION_PREFLIGHT_CACHE_KEY_);
+}
+
 function migrateExistingCompanyToOrg1(dryRun) {
  if(dryRun===undefined)dryRun=true;
  require_(dryRun===true||dryRun===false,'Pass true for dry run or false to apply the migration.');
+ if(dryRun)clearMigrationPreflight_();else consumeSuccessfulMigrationDryRun_();
  const properties=PropertiesService.getScriptProperties(),spreadsheetId=properties.getProperty('SPREADSHEET_ID');
  require_(typeof spreadsheetId==='string'&&spreadsheetId.trim(),'Set SPREADSHEET_ID before migrating the existing company.');
  const master=masterSpreadsheet_(),orgSheet=master.getSheetByName('Organizations'),usersSheet=master.getSheetByName('OrgUsers');
@@ -146,8 +175,8 @@ function migrateExistingCompanyToOrg1(dryRun) {
  const organizationRows=organizations.some(row=>String(row[0])==='org-1')?[]:[organization];
  const userRows=Array.from(byEmail.keys()).filter(email=>!existingUsers.some(row=>String(row[0]).trim().toLowerCase()===email)).map(email=>({email,organizationId:'org-1',createdAt:new Date().toISOString()}));
  const tenantSessionRows=sessionRows.filter(session=>!registeredSessions.some(row=>row[0]===session.tokenHash));
- const report={dryRun,blocked:blocked||conflicts.length>0,duplicates,conflicts,organizationRows:blocked||conflicts.length?[]:organizationRows,userRows:blocked||conflicts.length?[]:userRows,tenantSessionRows:blocked||conflicts.length?[]:tenantSessionRows,writeCount:blocked||conflicts.length?0:organizationRows.length+userRows.length+tenantSessionRows.length,sourceSpreadsheetId:spreadsheetId.trim(),tenantRowsMoved:0,tenantRowsModified:0};
- if(dryRun)return report;
+ const report={dryRun,blocked:blocked||conflicts.length>0,duplicates,conflicts,organizationRows:blocked||conflicts.length?[]:organizationRows,userRows:blocked||conflicts.length?[]:userRows,tenantSessionRows:blocked||conflicts.length?[]:tenantSessionRows,writeCount:blocked||conflicts.length?0:organizationRows.length+userRows.length+tenantSessionRows.length,masterSpreadsheetId:properties.getProperty('MASTER_SPREADSHEET_ID'),sourceSpreadsheetId:spreadsheetId.trim(),tenantRowsMoved:0,tenantRowsModified:0};
+ if(dryRun){rememberSuccessfulMigrationDryRun_(report);return report;}
  require_(!report.blocked,'Migration blocked by duplicate or conflicting emails or sessions. Review the dry-run report.');
  if(organizationRows.length)orgSheet.appendRow(MASTER_SCHEMAS_.Organizations.map(key=>cell_(organizationRows[0][key]??'')));
  userRows.forEach(row=>usersSheet.appendRow(MASTER_SCHEMAS_.OrgUsers.map(key=>cell_(row[key]??''))));
@@ -155,16 +184,25 @@ function migrateExistingCompanyToOrg1(dryRun) {
  return report;
 }
 
+// Apps Script editor entry points: these wrappers can be selected without supplying arguments.
+function migrateDryRun() { return migrateExistingCompanyToOrg1(true); }
+function migrateApply() { return migrateExistingCompanyToOrg1(false); }
+function provisionPlatformAdminRun() { return provisionPlatformAdmin(); }
+
 function provisionPlatformAdmin() {
- const lock=LockService.getScriptLock();lock.waitLock(30000);let password='';
+ const lock=LockService.getScriptLock();let locked=false,properties=null,password='';
  try {
-  const properties=PropertiesService.getScriptProperties(),email=email_(properties.getProperty('PLATFORM_ADMIN_EMAIL'));
+  lock.waitLock(30000);locked=true;
+  properties=PropertiesService.getScriptProperties();const email=email_(properties.getProperty('PLATFORM_ADMIN_EMAIL'));
   password=properties.getProperty('PLATFORM_ADMIN_INITIAL_PASSWORD');password_(password);
   const sheet=masterSpreadsheet_().getSheetByName('PlatformAdmins');require_(sheet,'Run setupMaster() before provisioning a Platform Admin.');validateMasterSheet_(sheet,'PlatformAdmins');
   require_(!masterRows_('PlatformAdmins').some(row=>String(row.email).toLowerCase()===email),'Platform Admin already exists.');
   const row={id:Utilities.getUuid(),email,passwordHash:hashPassword_(password),status:'Active',createdAt:new Date().toISOString(),lastLogin:''};
   sheet.appendRow(MASTER_SCHEMAS_.PlatformAdmins.map(key=>cell_(row[key]??'')));
-  properties.deleteProperty('PLATFORM_ADMIN_INITIAL_PASSWORD');
   return {created:true,email};
- } finally {password='';lock.releaseLock();}
+ } finally {
+  password='';
+  try {if(!properties)properties=PropertiesService.getScriptProperties();properties.deleteProperty('PLATFORM_ADMIN_INITIAL_PASSWORD');}
+  finally {if(locked)lock.releaseLock();}
+ }
 }

@@ -49,6 +49,11 @@ test('two organizations stay isolated when requests include forged organization 
  const unknown=b.call('login',{email:'unknown@nowhere.test',password:'Any long password 2026!'},'');assert.equal(unknown.ok,false);assert.equal(unknown.error,'Email or password is incorrect.');
 });
 
+test('TEST tenant access fails closed when its spreadsheet ID is absent from the allowlist',()=>{
+ const b=backend();b.properties.TEST_RESOURCE_ALLOWLIST=JSON.stringify({scriptId:'test-script',masterSpreadsheetId:'master',organizationSpreadsheetIds:['sheet-b']});
+ const result=b.call('bootstrap');assert.equal(result.ok,false);assert.match(result.error,/TEST allowlist/);assert.equal(b.openIds.includes('sheet'),false);
+});
+
 test('organization #1 retains its existing login, data, and tenant spreadsheet writes',()=>{
  const b=backend('e@company.test'),before=b.sheets.worklogs.length;
  const bootstrap=b.call('bootstrap');assert.equal(bootstrap.ok,true);assert.equal(bootstrap.data.user.email,'e@company.test');assert.ok(bootstrap.data.db.tasks.some(row=>row.id==='t'));
@@ -70,7 +75,7 @@ test('existing company migration dry run reports exact rows and writes nothing',
  const b=backend(),orgs=b.masterSheets.Organizations,users=b.masterSheets.OrgUsers;
  orgs.splice(1);users.splice(1);b.masterSheets.TenantSessions.splice(1);
  const masterBefore=JSON.stringify(b.masterSheets),tenantBefore=JSON.stringify(b.sheets);
- const report=b.ctx.migrateExistingCompanyToOrg1(true);
+ const report=b.ctx.migrateExistingCompanyToOrg1();
  assert.equal(report.dryRun,true);assert.equal(report.blocked,false);assert.equal(report.writeCount,7);
  assert.equal(report.organizationRows[0].organizationId,'org-1');
  assert.equal(report.organizationRows[0].spreadsheetId,'sheet');
@@ -85,18 +90,44 @@ test('migration dry run blocks duplicate tenant emails and reports conflicts wit
  orgs.splice(1);users.splice(1);
  b.sheets.employees.push([...b.sheets.employees[1]]);
  const before=JSON.stringify(b.masterSheets);
- const report=b.ctx.migrateExistingCompanyToOrg1(true);
+ const report=b.ctx.migrateDryRun();
  assert.equal(report.blocked,true);assert.ok(report.duplicates.some(item=>item.email==='admin@company.test'));
  assert.equal(report.writeCount,0);assert.deepEqual(Array.from(report.organizationRows),[]);assert.equal(JSON.stringify(b.masterSheets),before);
+ assert.throws(()=>b.ctx.migrateApply(),/Run migrateDryRun/);
+});
+
+test('migrateApply requires an unexpired successful dry run for the same spreadsheet IDs',()=>{
+ const b=backend(),orgs=b.masterSheets.Organizations,users=b.masterSheets.OrgUsers;orgs.splice(1);users.splice(1);b.masterSheets.TenantSessions.splice(1);
+ assert.throws(()=>b.ctx.migrateApply(),/Run migrateDryRun/);
+ const dry=b.ctx.migrateDryRun();assert.equal(dry.blocked,false);assert.ok(b.scriptCacheValues.size>0);
+ b.properties.SPREADSHEET_ID='different-test-tenant';assert.throws(()=>b.ctx.migrateApply(),/successful dry run for these spreadsheet IDs/);
+ b.properties.SPREADSHEET_ID='sheet';vm.runInContext(`Date.now=()=>${Date.now()+30*60*1000+1}`,b.ctx);
+ assert.throws(()=>b.ctx.migrateApply(),/successful dry run for these spreadsheet IDs/);
+});
+
+test('migrateApply writes only Master rows after a fresh matching dry run',()=>{
+ const b=backend(),orgs=b.masterSheets.Organizations,users=b.masterSheets.OrgUsers;orgs.splice(1);users.splice(1);b.masterSheets.TenantSessions.splice(1);
+ const tenantBefore=JSON.stringify(b.sheets);assert.equal(b.ctx.migrateDryRun().writeCount,7);
+ const applied=b.ctx.migrateApply();assert.equal(applied.dryRun,false);assert.equal(applied.writeCount,7);
+ assert.equal(b.masterSheets.Organizations.length,2);assert.equal(b.masterSheets.OrgUsers.length,6);assert.equal(b.masterSheets.TenantSessions.length,2);
+ assert.equal(JSON.stringify(b.sheets),tenantBefore);assert.throws(()=>b.ctx.migrateApply(),/Run migrateDryRun/);
 });
 
 test('platform admin provisioning stores only a salted hash and deletes the temporary property',()=>{
  const b=backend(),temporaryPassword='Temporary '+crypto.randomBytes(18).toString('hex')+'!';b.properties.PLATFORM_ADMIN_EMAIL='owner@example.test';b.properties.PLATFORM_ADMIN_INITIAL_PASSWORD=temporaryPassword;
- const result=b.ctx.provisionPlatformAdmin(),row=b.masterSheets.PlatformAdmins[1];
+ const result=b.ctx.provisionPlatformAdminRun(),row=b.masterSheets.PlatformAdmins[1];
  assert.equal(result.created,true);assert.equal(row[1],'owner@example.test');assert.match(row[2],/^\$2b\$12\$/);
  assert.equal(bcrypt.compareSync(temporaryPassword,row[2]),true);
  assert.equal(Object.hasOwn(b.properties,'PLATFORM_ADMIN_INITIAL_PASSWORD'),false);
- assert.equal(JSON.stringify(row).includes(temporaryPassword),false);
+ assert.equal(JSON.stringify(row).includes(temporaryPassword),false);assert.equal(JSON.stringify(result).includes(temporaryPassword),false);
+ assert.equal(b.consoleErrors.join('\n').includes(temporaryPassword),false);
+});
+
+test('Platform Admin temporary password is deleted when the sheet write fails',()=>{
+ const b=backend(),temporaryPassword='Temporary '+crypto.randomBytes(18).toString('hex')+'!';b.properties.PLATFORM_ADMIN_EMAIL='owner@example.test';b.properties.PLATFORM_ADMIN_INITIAL_PASSWORD=temporaryPassword;
+ b.masterSheets.PlatformAdmins.push=()=>{throw Error('simulated sheet failure');};
+ assert.throws(()=>b.ctx.provisionPlatformAdminRun(),/simulated sheet failure/);
+ assert.equal(Object.hasOwn(b.properties,'PLATFORM_ADMIN_INITIAL_PASSWORD'),false);assert.equal(b.consoleErrors.join('\n').includes(temporaryPassword),false);
 });
 
 test('scheduled work continues after one organization fails',()=>{

@@ -15,7 +15,7 @@ Set these only in the separately approved TEST Apps Script project:
 | `SPREADSHEET_ID` | The existing TEST tenant spreadsheet ID used as the source for organization #1 migration. |
 | `ADMIN_EMAIL` | Existing tenant Admin email used by the existing owner setup and password-recovery maintenance functions. |
 | `PLATFORM_ADMIN_EMAIL` | Email for the initial Platform Admin. |
-| `PLATFORM_ADMIN_INITIAL_PASSWORD` | Temporary initial password. `provisionPlatformAdmin()` validates it, stores a salted bcrypt hash, then deletes this property. |
+| `PLATFORM_ADMIN_INITIAL_PASSWORD` | Temporary initial password. `provisionPlatformAdminRun()` validates it, stores a salted bcrypt hash, then deletes this property in `finally`, including on failure. |
 
 `TEST_RESOURCE_ALLOWLIST` example (replace every placeholder with TEST-only IDs):
 
@@ -33,9 +33,21 @@ Keep existing tenant properties such as `PASSWORD_RESET_SECRET` and any other se
 4. Save the project. Select `setupMaster` in the Apps Script function list and run it. Review the authorization prompt and confirm the project is configured for TEST resources before authorizing it. The function creates `Organizations`, `OrgUsers`, `PlatformAdmins`, `PlatformAudit`, and `TenantSessions`, or stops on any incompatible existing headers.
 5. Run `migrateExistingCompanyToOrg1(true)` in the Apps Script editor. This is a read-only dry run. Confirm `blocked` is `false`, the organization row points to the TEST tenant ID, and the user rows match the expected email list.
 6. Only after separately reviewing the dry-run report, run `migrateExistingCompanyToOrg1(false)` to write the Master organization and email registry rows. It does not move or alter tenant rows.
-7. To provision the Platform Admin, set the two Platform Admin properties above, then run `provisionPlatformAdmin()` from the editor. It returns only the created email and deletes the temporary password property after saving the salted hash. There is no web setup page.
+7. To provision the Platform Admin, set the two Platform Admin properties above, then run `provisionPlatformAdminRun()` from the editor. It returns only the created email and deletes the temporary password property in a `finally` block, including when validation or the spreadsheet write fails. If it fails, enter a new temporary property value before retrying. There is no web setup page.
 
-This Phase A implementation has no deployment or live Google changes performed by the local build. TEST setup and execution must be separately approved before any Google access.
+8. If and when the migration phase is separately approved, use the function dropdown: run `migrateDryRun()` and review its report; then run `migrateApply()` within 30 minutes. The dry run makes no spreadsheet writes; it stores a short-lived Script Cache preflight marker for the exact Master ID, source tenant ID, Apps Script project ID, and TEST allowlist. Apply fails closed if the marker is missing, expired, or the IDs/configuration changed. `migrateExistingCompanyToOrg1()` also defaults to a dry run when called with no argument.
+
+## TEST manifest
+
+Copy the complete generated `deployment/appsscript.json` into the TEST Apps Script project after enabling the manifest in Project Settings. It sets V8, `Asia/Kolkata`, Stackdriver exception logging, and the web app settings (`ANYONE_ANONYMOUS`, `USER_DEPLOYING`). Its OAuth scopes are:
+
+- `https://www.googleapis.com/auth/spreadsheets`
+- `https://www.googleapis.com/auth/script.send_mail`
+- `https://www.googleapis.com/auth/script.scriptapp`
+- `https://www.googleapis.com/auth/script.external_request`
+- `https://www.googleapis.com/auth/userinfo.email`
+
+This Phase A implementation has no deployment or live Google changes performed by the local build. TEST setup, migration, and execution must be separately approved before any Google access.
 
 ## Migration report and rollback
 
@@ -51,6 +63,7 @@ The dry-run return object has this shape:
   "userRows": [{"email":"person@example.test","organizationId":"org-1","createdAt":"…"}],
   "tenantSessionRows": [{"tokenHash":"…","organizationId":"org-1","expires":"…","createdAt":"…","kind":"session"}],
   "writeCount": 3,
+  "masterSpreadsheetId": "TEST_MASTER_SHEET_ID",
   "sourceSpreadsheetId": "TEST_ORG1_SHEET_ID",
   "tenantRowsMoved": 0,
   "tenantRowsModified": 0
