@@ -4,7 +4,7 @@ import OrganizationRegistration from '../pages/OrganizationRegistration.jsx';
 import {useOrganization} from './OrganizationProvider.jsx';
 import {
  closeOrganizationWorkspace,openOrganizationWorkspace
-} from '../data/organizationApi.js';
+} from '@organization-api';
 
 export default function OrganizationDemoFlow({initialSession=null,forceRegistration=false}){
  const {organizations,registerOrganization,selectOrganization}=useOrganization();

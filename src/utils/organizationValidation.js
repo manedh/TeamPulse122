@@ -24,11 +24,14 @@ export function validateOrganizationRegistration(values){
  const errors={};
  if(String(values.name||'').trim().length<2)errors.name='Enter a company name with at least 2 characters.';
  if(!String(values.industry||'').trim())errors.industry='Select an industry.';
+ if(!String(values.size||'').trim())errors.size='Select a company size.';
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(values.email||'').trim()))errors.email='Enter a valid company email.';
  if(String(values.address||'').trim().length<2)errors.address='Enter your company address.';
+ if(values.phone&&!/^[+0-9 ()-]{7,25}$/.test(String(values.phone).trim()))errors.phone='Enter a valid phone number.';
  if(!String(values.country||'').trim())errors.country='Select a country.';
  if(!String(values.timezone||'').trim())errors.timezone='Select a timezone.';
  if(String(values.adminName||'').trim().length<2)errors.adminName='Enter the admin full name.';
+ if(String(values.adminDesignation||'').trim().length<2)errors.adminDesignation='Enter the admin designation.';
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(values.adminEmail||'').trim()))errors.adminEmail='Enter a valid admin email.';
  const password=String(values.password||'');
  if(password.length<12)errors.password='Password must contain at least 12 characters.';

@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import bcrypt from 'bcryptjs';
+import {backend,password} from './helpers/backend.mjs';
+
+const adminEmail='platform@example.test';
+const register=(b,overrides={})=>b.call('registerOrganization',{
+ name:'New Example Co',industry:'Technology',size:'11-50',email:'company@example.test',phone:'+1 555 555 0100',address:'10 Main Street',country:'India',timezone:'Asia/Kolkata',adminName:'Taylor Admin',adminDesignation:'Director',adminEmail:'owner@example.test',password:'registration-pass-1',confirmPassword:'registration-pass-1',termsAccepted:true,...overrides
+},'');
+function platform(b){
+ b.ctx.setupMaster();
+ b.masterSheets.PlatformAdmins.push(['platform-admin',adminEmail,bcrypt.hashSync(password,12),'Active',new Date().toISOString(),'']);
+ const login=b.callPlatform('platformLogin',{email:adminEmail,password});
+ assert.equal(login.ok,true,login.error);
+ return login.data.token;
+}
+function otpFrom(b){const body=b.emails.at(-1)?.body||'';return body.match(/\b\d{6}\b/)?.[0];}
+async function registerAndVerify(b,overrides={}){
+ const sent=register(b,overrides);assert.equal(sent.ok,true,sent.error);
+ const admin=overrides.adminEmail||'owner@example.test',verified=b.call('verifyOrganizationOtp',{email:admin,otp:otpFrom(b)},'');
+ assert.equal(verified.ok,true,verified.error);return {id:b.masterSheets.Organizations.at(-1)[0],admin};
+}
+
+test('public registration validates fields, keeps OTP and password private, and creates only a Pending row after email verification',()=>{
+ const b=backend();b.ctx.setupMaster();
+ const invalid=register(b,{industry:'',termsAccepted:false});assert.equal(invalid.ok,false);
+ assert.equal(b.masterSheets.Organizations.length,2);
+ const sent=register(b);assert.equal(sent.ok,true);assert.equal(b.masterSheets.Organizations.length,2);
+ const record=b.masterSheets.RegistrationRecords[1];assert.ok(record[13]);assert.notEqual(record[13],'registration-pass-1');assert.ok(record[14]);assert.ok(record[15]);assert.ok(record[16]);
+ assert.equal(JSON.stringify(b.masterSheets.RegistrationRecords).includes('registration-pass-1'),false);
+ const wrong=b.call('verifyOrganizationOtp',{email:'owner@example.test',otp:'000000'},'');assert.equal(wrong.ok,false);
+ const correct=b.call('verifyOrganizationOtp',{email:'owner@example.test',otp:otpFrom(b)},'');assert.equal(correct.ok,true,correct.error);
+ assert.equal(b.masterSheets.Organizations.at(-1)[9],'Pending');assert.equal(b.masterSheets.Organizations.length,3);
+ assert.equal(b.masterSheets.OrgUsers.length,6);
+});
+
+test('email verification expires, caps attempts, and resend is rate limited',()=>{
+ const expired=backend();expired.ctx.setupMaster();register(expired);const row=expired.masterSheets.RegistrationRecords[1];row[16]='2000-01-01T00:00:00.000Z';
+ assert.match(expired.call('verifyOrganizationOtp',{email:'owner@example.test',otp:otpFrom(expired)},'').error,/invalid or expired/);
+ const attempts=backend();attempts.ctx.setupMaster();register(attempts);const code=otpFrom(attempts);
+ for(let index=0;index<5;index++)assert.equal(attempts.call('verifyOrganizationOtp',{email:'owner@example.test',otp:code==='000000'?'000001':'000000'},'').ok,false);
+ assert.match(attempts.call('verifyOrganizationOtp',{email:'owner@example.test',otp:code},'').error,/Too many incorrect codes/);
+ assert.equal(attempts.call('resendOrganizationOtp',{email:'owner@example.test'},'').ok,true);
+ assert.equal(attempts.emails.length,1,'one-minute resend limit does not send another message immediately');
+});
+
+test('email uniqueness returns a neutral response and auth limits are per email',()=>{
+ const b=backend();b.ctx.setupMaster();b.masterSheets.OrgUsers.push(['taken@example.test','org-1',new Date().toISOString()]);
+ const result=register(b,{adminEmail:'taken@example.test'});assert.equal(result.ok,true);assert.match(result.data.message,/If this address is eligible/);assert.equal(b.emails.length,0);
+ for(let i=0;i<10;i++)assert.doesNotThrow(()=>b.ctx.limitAuth_('testLimit','one@example.test'));
+ assert.throws(()=>b.ctx.limitAuth_('testLimit','one@example.test'),/Too many requests/);
+ assert.doesNotThrow(()=>b.ctx.limitAuth_('testLimit','two@example.test'));
+});
+
+test('logo server validation accepts supported signatures, rejects spoofed SVG, and bounds requests',()=>{
+ const b=backend();b.ctx.setupMaster();
+ const png=Buffer.from([137,80,78,71,13,10,26,10]).toString('base64');
+ assert.equal(register(b,{logo:'data:image/png;base64,'+png}).ok,true);
+ const spoofed=register(b,{adminEmail:'other@example.test',logo:'data:image/png;base64,'+Buffer.from('<svg>').toString('base64')});assert.match(spoofed.error,/does not match/);
+ const oversized=register(b,{adminEmail:'big@example.test',logo:'data:image/webp;base64,'+'A'.repeat(29000)});assert.match(oversized.error,/32 KB|too large/i);
+});
+
+test('platform and tenant sessions are isolated and platform responses expose no tenant rows',()=>{
+ const b=backend(),token=platform(b);
+ const tenantToken=b.token;
+ assert.equal(b.callPlatform('listOrganizations',{},tenantToken).ok,false);
+ const listed=b.callPlatform('listOrganizations',{},token);assert.equal(listed.ok,true,listed.error);
+ for(const org of listed.data)for(const key of ['employees','attendance','leaves','tasks','messages','documents','credentials','sessions'])assert.equal(Object.hasOwn(org,key),false);
+ assert.equal(b.callPlatform('bootstrap',{},token).ok,false);
+ assert.equal(b.call('listOrganizations',{},token).ok,false);
+ assert.ok(b.masterSheets.PlatformAudit.length>1);
+});
+
+test('platform login applies per-email failed-password lockout and expiring sessions',()=>{
+ const b=backend();b.ctx.setupMaster();b.masterSheets.PlatformAdmins.push(['platform-admin',adminEmail,bcrypt.hashSync(password,12),'Active',new Date().toISOString(),'']);
+ for(let index=0;index<5;index++)assert.match(b.callPlatform('platformLogin',{email:adminEmail,password:'wrong-password-123'},'').error,/incorrect/);
+ assert.match(b.callPlatform('platformLogin',{email:adminEmail,password},'').error,/Too many failed attempts/);
+ const fresh=backend(),token=platform(fresh),session=fresh.masterSheets.PlatformSessions[1];session[2]='2000-01-01T00:00:00.000Z';
+ assert.equal(fresh.callPlatform('listOrganizations',{},token).ok,false);
+});
+
+test('approval creates one spreadsheet in the managed folder, moves the existing hash, and is idempotent',async()=>{
+ const b=backend(),token=platform(b),{id,admin}=await registerAndVerify(b);
+ const pendingLogin=b.call('login',{email:admin,password:'registration-pass-1'},'');assert.equal(pendingLogin.ok,false);
+ const first=b.callPlatform('approveOrganization',{id},token);assert.equal(first.ok,true,first.error);
+ const spreadsheetId=first.data.id&&b.masterSheets.Organizations.at(-1)[10];assert.ok(spreadsheetId);
+ const second=b.callPlatform('approveOrganization',{id},token);assert.equal(second.ok,true,second.error);
+ const owned=[...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='TeamPulse - New Example Co');assert.equal(owned.length,1);
+ assert.equal(b.masterSheets.Organizations.at(-1)[9],'Active');assert.equal(b.masterSheets.OrgUsers.at(-1)[0],admin);
+ const tenant=b.tenantSheets[spreadsheetId],headers=Array.from(b.schemas.employees);assert.equal(tenant.employees.length,2);assert.deepEqual(tenant.employees[0],headers);
+ const credentials=tenant.credentials;assert.equal(credentials.length,2);assert.equal(credentials[1][3],b.masterSheets.RegistrationRecords[1][13]);
+ assert.equal(b.emails.filter(message=>message.subject.includes('approval')).length,1);
+});
+
+test('failed tenant setup remains Pending and a retry reuses its only created spreadsheet',async()=>{
+ const b=backend(),token=platform(b),{id}=await registerAndVerify(b);
+ const originalAppend=b.ctx.append_;let fail=true;b.ctx.append_=(collection,row)=>{if(collection==='credentials'&&fail){fail=false;throw Error('simulated interruption');}return originalAppend(collection,row);};
+ const first=b.callPlatform('approveOrganization',{id},token);assert.equal(first.ok,false);assert.equal(b.masterSheets.Organizations.at(-1)[9],'Pending');
+ const spreadsheetId=b.masterSheets.Organizations.at(-1)[10];assert.ok(spreadsheetId);
+ b.ctx.append_=originalAppend;
+ const retry=b.callPlatform('approveOrganization',{id},token);assert.equal(retry.ok,true,retry.error);
+ assert.equal([...b.driveFiles.values()].filter(file=>file.name==='TeamPulse - New Example Co').length,1);
+ assert.equal(b.masterSheets.Organizations.at(-1)[9],'Active');
+});
+
+test('two newly approved organizations receive isolated tenant data and dynamic TEST allowlist access',async()=>{
+ const b=backend(),token=platform(b);
+ b.properties.TEST_RESOURCE_ALLOWLIST=JSON.stringify({scriptId:'test-script',masterSpreadsheetId:'master',organizationSpreadsheetIds:['sheet']});
+ const one=await registerAndVerify(b,{name:'Isolated One',email:'one-company@example.test',adminEmail:'one-admin@example.test'});
+ const two=await registerAndVerify(b,{name:'Isolated Two',email:'two-company@example.test',adminEmail:'two-admin@example.test'});
+ assert.equal(b.callPlatform('approveOrganization',{id:one.id},token).ok,true);
+ assert.equal(b.callPlatform('approveOrganization',{id:two.id},token).ok,true);
+ const loginOne=b.call('login',{email:one.admin,password:'registration-pass-1'},'');assert.equal(loginOne.ok,true,loginOne.error);
+ const loginTwo=b.call('login',{email:two.admin,password:'registration-pass-1'},'');assert.equal(loginTwo.ok,true,loginTwo.error);
+ const write=b.call('create',{collection:'announcements',record:{title:'One only',message:'private one'}},loginOne.data.token);assert.equal(write.ok,true,write.error);
+ const oneData=b.call('bootstrap',{},loginOne.data.token),twoData=b.call('bootstrap',{},loginTwo.data.token);
+ assert.equal(oneData.data.db.announcements.length,1);assert.equal(twoData.data.db.announcements.length,0);
+ const record=b.masterSheets.RegistrationRecords.find(row=>row[0]===two.id),spreadsheetId=b.masterSheets.Organizations.find(row=>row[0]===two.id)[10];
+ assert.equal(record[25],'complete');assert.ok(b.driveFiles.get(spreadsheetId));assert.notEqual(spreadsheetId,'sheet');
+});
+
+test('platform state transitions and rejection/suspension reason rules are enforced',async()=>{
+ const b=backend(),token=platform(b),{id}=await registerAndVerify(b);
+ assert.equal(b.call('login',{email:'owner@example.test',password:'registration-pass-1'},'').ok,false);
+ assert.match(b.callPlatform('rejectOrganization',{id,reason:'short'},token).error,/10 non-space/);
+ assert.equal(b.callPlatform('rejectOrganization',{id,reason:'Registration details are incomplete'},token).ok,true);
+ assert.equal(b.call('login',{email:'owner@example.test',password:'registration-pass-1'},'').ok,false);
+ assert.equal(b.callPlatform('activateOrganization',{id},token).ok,false,'Rejected is final');
+});
+
+test('suspension invalidates sessions and blocks tenant logins until activation',async()=>{
+ const b=backend(),token=platform(b),{id,admin}=await registerAndVerify(b);
+ const approved=b.callPlatform('approveOrganization',{id},token);assert.equal(approved.ok,true,approved.error);
+ const login=b.call('login',{email:admin,password:'registration-pass-1'},'');assert.equal(login.ok,true,login.error);
+ assert.match(b.callPlatform('suspendOrganization',{id,reason:'short'},token).error,/10 non-space/);
+ assert.equal(b.callPlatform('suspendOrganization',{id,reason:'Security review required'},token).ok,true);
+ const sessionRows=b.masterSheets.TenantSessions.filter(row=>row[1]===id&&row[4]==='session');
+ assert.equal(sessionRows.length,1);assert.ok(sessionRows.every(row=>Date.parse(row[2])<Date.now()));
+ assert.equal(b.call('bootstrap',{},login.data.token).ok,false);
+ assert.equal(b.call('login',{email:admin,password:'registration-pass-1'},'').ok,false);
+ assert.equal(b.callPlatform('activateOrganization',{id},token).ok,true);
+ assert.equal(b.callPlatform('rejectOrganization',{id,reason:'Valid reason long enough'},token).ok,false);
+});

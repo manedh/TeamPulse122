@@ -4,7 +4,10 @@ const MASTER_SCHEMAS_ = {
  OrgUsers: ['email','organizationId','createdAt'],
  PlatformAdmins: ['id','email','passwordHash','status','createdAt','lastLogin'],
  PlatformAudit: ['id','actor','action','target','details','createdAt'],
- TenantSessions: ['tokenHash','organizationId','expires','createdAt','kind']
+ TenantSessions: ['tokenHash','organizationId','expires','createdAt','kind'],
+ PlatformSessions: ['tokenHash','email','expires','createdAt','revoked'],
+ RegistrationRecords: ['id','email','state','companyName','industry','size','companyEmail','phone','address','country','timezone','adminName','adminDesignation','passwordHash','otpHash','otpSalt','otpExpires','otpAttempts','otpSentAt','resendCount','createdAt','verifiedAt','logoMime','logoBase64','provisioningKey','provisioningState','spreadsheetId','provisioningError','approvalEmailSentAt'],
+ OrganizationPlans: ['organizationId','expiresAt','updatedAt']
 };
 const MIGRATION_PREFLIGHT_CACHE_KEY_='MIGRATE_ORG1_PREFLIGHT';
 
@@ -76,7 +79,7 @@ function activeOrganizationById_(organizationId) {
  const spreadsheetId=organization.spreadsheetId.trim(),masterId=PropertiesService.getScriptProperties().getProperty('MASTER_SPREADSHEET_ID');
  require_(spreadsheetId!==masterId&&organizations.filter(row=>String(row.spreadsheetId||'').trim()===spreadsheetId).length===1,'Organization spreadsheet is duplicated or overlaps the Master spreadsheet.');
  const raw=PropertiesService.getScriptProperties().getProperty('TEST_RESOURCE_ALLOWLIST');
- if(raw){let allowlist;try{allowlist=JSON.parse(raw);}catch(_){throw Error('TEST resource allowlist is invalid.');}require_(Array.isArray(allowlist.organizationSpreadsheetIds)&&allowlist.organizationSpreadsheetIds.includes(spreadsheetId),'Organization spreadsheet is not on the TEST allowlist.');}
+ if(raw){let allowlist;try{allowlist=JSON.parse(raw);}catch(_){throw Error('TEST resource allowlist is invalid.');}if(!Array.isArray(allowlist.organizationSpreadsheetIds)||!allowlist.organizationSpreadsheetIds.includes(spreadsheetId))require_(isPlatformProvisionedTestSpreadsheet_(organization,spreadsheetId,allowlist),'Organization spreadsheet is not on the TEST allowlist or platform provisioning registry.');}
  return {id:organizationId,spreadsheetId};
 }
 
@@ -185,7 +188,23 @@ function migrateExistingCompanyToOrg1(dryRun) {
 }
 
 // Apps Script editor entry points: these wrappers can be selected without supplying arguments.
-function migrateDryRun() { return migrateExistingCompanyToOrg1(true); }
+function migrateDryRun() {
+ const report=migrateExistingCompanyToOrg1(true);
+ // Keep execution logs useful while excluding resource IDs and email addresses.
+ console.log('Migration dry-run report: '+JSON.stringify({
+  dryRun:report.dryRun,
+  blocked:report.blocked,
+  tenantRowsMoved:report.tenantRowsMoved,
+  tenantRowsModified:report.tenantRowsModified,
+  writeCount:report.writeCount,
+  organizationRowsToWrite:report.organizationRows.length,
+  orgUsersToWrite:report.userRows.length,
+  tenantSessionsToWrite:report.tenantSessionRows.length,
+  duplicateCount:report.duplicates.length,
+  conflictCount:report.conflicts.length
+ }));
+ return report;
+}
 function migrateApply() { return migrateExistingCompanyToOrg1(false); }
 function provisionPlatformAdminRun() { return provisionPlatformAdmin(); }
 

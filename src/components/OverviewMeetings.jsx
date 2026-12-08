@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {ArrowUpRight,Link2,Moon,Sun,Video} from 'lucide-react';
-import {listMeetings} from '../data/organizationApi.js';
+import {listMeetings} from '@organization-api';
 import {usePreferences} from './PreferencesProvider.jsx';
 import {getMeetingEmptyState,getMeetingsForToday,meetingCode,meetingDaysLabel,meetingHost,meetingPlatform} from '../utils/meetings.js';
 import '../styles/meetings.css';

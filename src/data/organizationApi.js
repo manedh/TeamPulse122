@@ -5,6 +5,9 @@ import {
 } from './organizationDemo.js';
 import {validateMeeting} from '../utils/meetings.js';
 import {validateSuperAdminStatusChange} from '../utils/superAdmin.js';
+import {request,setPlatformSession} from './client.js';
+
+const demoBuild=typeof import.meta.env==='undefined'||import.meta.env.MODE==='demo';
 
 const transitions={
  Pending:new Set(['Active','Rejected']),
@@ -37,10 +40,12 @@ function withDefaults(organization){
  };
 }
 export async function listOrganizations(){
+ if(!demoBuild)return [];
  const session=readDemoSession();
  return clone((session?.organizations?.length?session.organizations:initialOrganizations()).map(withDefaults));
 }
 export async function getOrganization(id){
+ if(!demoBuild)return request('getOrganization',{id});
  return (await listOrganizations()).find(organization=>organization.id===id)||
   (id==='teampulse-default'?withDefaults({id,name:'TeamPulse',email:''}):null);
 }
@@ -60,6 +65,7 @@ export async function resetDemoData(){
  return listOrganizations();
 }
 export async function registerOrganization(details){
+ if(!demoBuild)return request('registerOrganization',details);
  const organizations=await listOrganizations();
  const normalizedName=String(details.name||'').trim().toLowerCase();
  const normalizedEmail=String(details.email||'').trim().toLowerCase();
@@ -169,7 +175,24 @@ export async function getAuditLog(){
  return clone(mockAuditRows);
 }
 export async function getSuperAdminRole(){
- return {role:'Super Admin',mock:true};
+ if(demoBuild)return {role:'Super Admin',mock:true};
+ try{return await request('platformSession');}catch{return null;}
+}
+export async function platformAdminLogin(email,password){
+ if(demoBuild)return {role:'Super Admin',mock:true};
+ const session=await request('platformLogin',{email,password});setPlatformSession(session.token);return session.admin;
+}
+export async function platformAdminLogout(){
+ if(demoBuild)return;
+ try{await request('platformLogout');}finally{setPlatformSession('');}
+}
+export async function verifyOrganizationOtp(email,otp){
+ if(demoBuild)return {verified:true,status:'Pending'};
+ return request('verifyOrganizationOtp',{email,otp});
+}
+export async function resendOrganizationOtp(email){
+ if(demoBuild)return {sent:true};
+ return request('resendOrganizationOtp',{email});
 }
 
 function platformOrganizationView(organization){
@@ -233,14 +256,24 @@ function appendPlatformAudit({organization,action,reason='',time=new Date().toIS
 }
 
 export async function listSuperAdminOrganizations(){
+ if(!demoBuild)return request('listOrganizations');
  return (await listOrganizations()).map(platformOrganizationView);
 }
 
 export async function listPlatformAuditLog(){
+ if(!demoBuild)return request('listPlatformAudit');
  return clone(readPlatformAudit().slice().reverse().sort((left,right)=>right.time.localeCompare(left.time)));
 }
 
-export async function changeSuperAdminOrganizationStatus(organizationId,nextStatus,reason=''){
+export async function changeSuperAdminOrganizationStatus(organizationId,nextStatus,reason='',currentStatus=''){
+ if(!demoBuild){
+  const current=currentStatus?null:await request('getOrganization',{id:organizationId});
+  const action=nextStatus==='Active'?(currentStatus==='Pending'||current?.status==='Pending'?'approveOrganization':'activateOrganization'):nextStatus==='Rejected'?'rejectOrganization':'suspendOrganization';
+  const normalized=String(reason||'').trim();
+  if(['Rejected','Suspended'].includes(nextStatus)&&normalized.length<10)throw new Error(`${nextStatus} reason must contain at least 10 non-space characters.`);
+  if(normalized.length>500)throw new Error('Reason must be 500 characters or fewer.');
+  return request(action,{id:organizationId,reason:normalized});
+ }
  const organizations=await listOrganizations();
  const index=organizations.findIndex(organization=>organization.id===organizationId);
  if(index<0)throw new Error('Organization not found.');
@@ -270,6 +303,7 @@ export async function updateSuperAdminPlan(organizationId,{plan,employeeLimit,ex
  if(employeeLimit===''||employeeLimit===null||employeeLimit===undefined)throw new Error('Employee limit is required.');
  const limit=Number(employeeLimit);
  if(!Number.isSafeInteger(limit)||limit<0)throw new Error('Employee limit must be a non-negative whole number.');
+ if(!demoBuild)return request('updateOrganizationPlan',{id:organizationId,plan,employeeLimit:limit,expiresAt,reason});
  const expiry=String(expiresAt||'').trim();
  if(expiry){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(expiry))throw new Error('Enter a valid expiry date.');

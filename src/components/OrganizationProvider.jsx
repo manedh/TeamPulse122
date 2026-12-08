@@ -3,8 +3,9 @@ import {usePreferences} from './PreferencesProvider.jsx';
 import {
  getOrganization,getOrganizationSession,listOrganizations,registerOrganization as register,
  setActiveOrganization,setOrganizationStatus as changeStatus,updateOrganization as update
-} from '../data/organizationApi.js';
+} from '@organization-api';
 import {applyBrandTokens} from '../utils/organizationBranding.js';
+const demoBuild=typeof import.meta.env==='undefined'||import.meta.env.MODE==='demo';
 
 const neutralOrganization={id:'teampulse-default',name:'TeamPulse',logo:'',status:'Active',plan:'Demo',timezone:'Asia/Kolkata'};
 const unavailable=async()=>{throw new Error('Organization provider is unavailable.');};
@@ -24,7 +25,7 @@ export default function OrganizationProvider({children}){
  const [superAdminPreview,setSuperAdminPreview]=useState(false);
  const refresh=useCallback(async()=>{
   setLoading(true);
-  try{
+  try{if(!demoBuild){setOrganizations([]);setOrganization(neutralOrganization);return;}
    const items=await listOrganizations();
    setOrganizations(items);
    const selectedId=getOrganizationSession()?.activeOrganizationId;

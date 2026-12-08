@@ -103,3 +103,4 @@
 @media(prefers-reduced-motion:reduce){
  .superadmin-page *{scroll-behavior:auto!important;transition:none!important}
 }
+.superadmin-login-form{display:grid;gap:14px;width:min(100%,380px);margin:22px auto 0;text-align:left}.superadmin-login-form label{display:grid;gap:6px;color:#26354f;font-weight:600}.superadmin-login-form input{width:100%;padding:11px 12px;border:1px solid #d7ddea;border-radius:10px;background:#fff;color:#14213d}.superadmin-login-form .primary{justify-self:stretch;margin-top:4px}

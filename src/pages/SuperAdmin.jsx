@@ -4,14 +4,15 @@ import {useOrganization} from '../components/OrganizationProvider.jsx';
 import {usePreferences} from '../components/PreferencesProvider.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
 import {
- changeSuperAdminOrganizationStatus,listPlatformAuditLog,listSuperAdminOrganizations,resetDemoData,updateSuperAdminPlan
-} from '../data/organizationApi.js';
+ changeSuperAdminOrganizationStatus,getSuperAdminRole,listPlatformAuditLog,listSuperAdminOrganizations,platformAdminLogin,platformAdminLogout,resetDemoData,updateSuperAdminPlan
+} from '@organization-api';
 import {getSuperAdminAllowedStatuses,serializePlatformAuditCsv} from '../utils/superAdmin.js';
 import '../styles/superAdmin.css';
 
 const pageSize=8;
 const statuses=['Pending','Active','Suspended','Rejected'];
 const initialPlanForm={plan:'Free',employeeLimit:'',expiresAt:'',reason:''};
+const demoBuild=typeof import.meta.env==='undefined'||import.meta.env.MODE==='demo';
 
 function statusClass(status){
  return `org-status org-status-${String(status||'').toLowerCase()}`;
@@ -84,6 +85,10 @@ export default function SuperAdmin(){
  const [auditTo,setAuditTo]=useState('');
  const [savingPlan,setSavingPlan]=useState(false);
  const [resettingDemo,setResettingDemo]=useState(false);
+ const [platformAdmin,setPlatformAdmin]=useState(null),[platformChecked,setPlatformChecked]=useState(demoBuild),[loginEmail,setLoginEmail]=useState(''),[loginPassword,setLoginPassword]=useState(''),[loginBusy,setLoginBusy]=useState(false);
+ const authorized=demoBuild?superAdminPreview:Boolean(platformAdmin);
+
+ useEffect(()=>{if(demoBuild)return;let mounted=true;getSuperAdminRole().then(admin=>{if(mounted)setPlatformAdmin(admin);}).finally(()=>{if(mounted)setPlatformChecked(true);});return()=>{mounted=false;};},[]);
 
  const loadData=useCallback(async()=>{
   setLoading(true);
@@ -101,14 +106,17 @@ export default function SuperAdmin(){
  },[]);
 
  useEffect(()=>{
-  if(superAdminPreview)loadData();
+  if(authorized)loadData();
   else{
    setOrganizations([]);
    setAuditRows([]);
    setLoaded(false);
    setLoading(false);
   }
- },[superAdminPreview,loadData]);
+ },[authorized,loadData]);
+
+ async function signIn(event){event.preventDefault();if(loginBusy)return;setLoginBusy(true);setError('');try{const admin=await platformAdminLogin(loginEmail,loginPassword);setPlatformAdmin(admin);setLoginPassword('');}catch(failure){setError(failure.message);}finally{setLoginBusy(false);}}
+ async function signOut(){try{await platformAdminLogout();}finally{setPlatformAdmin(null);setOrganizations([]);setAuditRows([]);setLoaded(false);}}
 
  useEffect(()=>{
   if(!selected)return;
@@ -176,7 +184,7 @@ export default function SuperAdmin(){
   if(!pendingAction)return;
   setError('');
   try{
-   const updated=await changeSuperAdminOrganizationStatus(pendingAction.org.id,pendingAction.status,reason);
+   const updated=await changeSuperAdminOrganizationStatus(pendingAction.org.id,pendingAction.status,reason,pendingAction.org.status);
    setSelected(updated);
    setPendingAction(null);
    setReason('');
@@ -243,26 +251,30 @@ export default function SuperAdmin(){
  const requiresReason=pendingAction&&['Rejected','Suspended'].includes(pendingAction.status);
  const preview=pendingAction?emailPreview(pendingAction.org,pendingAction.status,reason,t):null;
 
+ if(!demoBuild&&!platformChecked)return <main className="orgadmin-page superadmin-page"><section className="orgadmin-gate" role="status"><h1>{t('Checking platform session...')}</h1></section></main>;
+ if(!demoBuild&&!platformAdmin)return <main className="orgadmin-page superadmin-page"><section className="orgadmin-gate superadmin-not-authorized" role="status"><Building2 size={22}/><h1>{t('Not authorized')}</h1><p>{t('Sign in with a Platform Admin account to continue.')}</p>{error&&<p role="alert" className="error">{t(error)}</p>}<form className="superadmin-login-form" onSubmit={signIn}><label>{t('Platform Admin email')}<input type="email" autoComplete="username" required value={loginEmail} onChange={event=>setLoginEmail(event.target.value)}/></label><label>{t('Password')}<input type="password" autoComplete="current-password" required value={loginPassword} onChange={event=>setLoginPassword(event.target.value)}/></label><button className="primary" disabled={loginBusy}>{t(loginBusy?'Signing in...':'Sign in')}</button></form></section></main>;
+
  return <main className="orgadmin-page superadmin-page">
   <div className="orgadmin-top">
    <a href="/" className="orgadmin-back"><ArrowLeft size={16}/>{t('Back to TeamPulse')}</a>
-   <DemoBadge/>
+   {demoBuild&&<DemoBadge/>}
   </div>
   <div className="pagetitle">
-   <div><div className="eyebrow">{t('PLATFORM ADMINISTRATION')}</div><h1>{t('Organizations')}</h1><p>{t('Review organization registrations and demo status.')}</p></div>
+   <div><div className="eyebrow">{t('PLATFORM ADMINISTRATION')}</div><h1>{t('Organizations')}</h1><p>{t('Review organization registrations and status.')}</p></div>
    <div className="superadmin-header-actions">
-    <label className="orgadmin-toggle superadmin-role-toggle">
+    {demoBuild&&<label className="orgadmin-toggle superadmin-role-toggle">
      <input type="checkbox" checked={superAdminPreview} onChange={event=>setSuperAdminPreview(event.target.checked)} aria-label={t('Mock platform-admin role')}/>
      {t('Mock platform-admin role')}
-    </label>
-    {superAdminPreview&&<button type="button" className="superadmin-reset-button" onClick={resetDemo} disabled={resettingDemo}>
+    </label>}
+    {demoBuild&&superAdminPreview&&<button type="button" className="superadmin-reset-button" onClick={resetDemo} disabled={resettingDemo}>
      {t(resettingDemo?'Resetting demo data...':'Reset demo data')}
     </button>}
+    {!demoBuild&&<button type="button" onClick={signOut}>{t('Sign out')}</button>}
    </div>
   </div>
   <div className="orgadmin-privacy" role="note">{t("Private company records are hidden. Access requires the organization's consent and is audited.")}</div>
   {/* This mock role gate is for preview only; the backend must enforce platform-admin authorization on every request. */}
-  {!superAdminPreview?<section className="orgadmin-gate superadmin-not-authorized" role="status"><Building2 size={22}/><h2>{t('Not authorized')}</h2><p>{t('A mock platform-admin role is required to view this area.')}</p></section>:<>
+  {!authorized?<section className="orgadmin-gate superadmin-not-authorized" role="status"><Building2 size={22}/><h2>{t('Not authorized')}</h2><p>{t('A platform-admin session is required to view this area.')}</p></section>:<>
    {error&&<p role="alert" className="error">{t(error)}</p>}
    {!loaded&&loading?<section className="panel superadmin-loading" role="status">{t('Loading organizations and platform audit log...')}</section>:
     !loaded&&error?<section className="panel superadmin-loading"><p>{t('Unable to load Super Admin data.')}</p><button type="button" onClick={loadData}>{t('Retry')}</button></section>:<>
@@ -311,7 +323,7 @@ export default function SuperAdmin(){
      </section>
 
      <section className="panel superadmin-audit-panel" aria-labelledby="platform-audit-title">
-      <div className="superadmin-section-title"><div><h2 id="platform-audit-title">{t('Platform Audit Log')}</h2><p>{t('Mock record of Super Admin actions. No email is sent from this demo.')}</p></div></div>
+      <div className="superadmin-section-title"><div><h2 id="platform-audit-title">{t('Platform Audit Log')}</h2><p>{t(demoBuild?'Mock record of Super Admin actions. No email is sent from this demo.':'Organization administration actions are recorded here.')}</p></div></div>
       <div className="audit-controls superadmin-audit-controls">
        <label className="search"><Search size={16}/><input aria-label={t('Search platform audit log')} placeholder={t('Search platform audit log')} value={auditQuery} onChange={event=>setAuditQuery(event.target.value)}/></label>
        <label>{t('From')}<input type="date" value={auditFrom} onChange={event=>setAuditFrom(event.target.value)}/></label>
@@ -329,7 +341,7 @@ export default function SuperAdmin(){
     </>}
   </>}
 
-  {selected&&superAdminPreview&&<div className="superadmin-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)setSelected(null);}}>
+  {selected&&authorized&&<div className="superadmin-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)setSelected(null);}}>
    <section className="orgadmin-drawer superadmin-drawer" role="dialog" aria-modal="true" aria-labelledby="superadmin-detail-title" onKeyDown={event=>handleDialogKeyDown(event,()=>setSelected(null))}>
    <div className="panelhead"><h2 id="superadmin-detail-title">{t('Organization details')}</h2><button type="button" autoFocus aria-label={t('Close organization details')} onClick={()=>setSelected(null)}><X size={18}/></button></div>
     <div className="orgadmin-detailbody superadmin-detailbody">
@@ -374,7 +386,7 @@ export default function SuperAdmin(){
    </section>
   </div>}
 
-  {pendingAction&&superAdminPreview&&<div className="superadmin-overlay superadmin-confirm-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)setPendingAction(null);}}>
+  {pendingAction&&authorized&&<div className="superadmin-overlay superadmin-confirm-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)setPendingAction(null);}}>
    <section className="modal superadmin-confirm" role="dialog" aria-modal="true" aria-labelledby="superadmin-confirm-title" onKeyDown={event=>handleDialogKeyDown(event,()=>setPendingAction(null))}>
     <div className="panelhead"><h2 id="superadmin-confirm-title">{t('Confirm {action}',{action:actionLabel(pendingAction.status,pendingAction.org.status,t)})}</h2><button type="button" aria-label={t('Close confirmation dialog')} onClick={()=>setPendingAction(null)}><X size={18}/></button></div>
     <form className="superadmin-confirm-body" onSubmit={confirmAction}>

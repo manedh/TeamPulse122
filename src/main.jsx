@@ -7,8 +7,10 @@ import SuperAdmin from './pages/SuperAdmin.jsx';
 import OrganizationDemoFlow from './components/OrganizationDemoFlow.jsx';
 import OrganizationProvider from './components/OrganizationProvider.jsx';
 import PreferencesProvider from './components/PreferencesProvider.jsx';
+import OrganizationRegistration from './pages/OrganizationRegistration.jsx';
+import {registerOrganization,verifyOrganizationOtp,resendOrganizationOtp} from '@organization-api';
 import {readPreferences} from './i18n/messages.js';
-import {clearOrganizationSession,getOrganizationSession,openOrganizationWorkspace} from './data/organizationApi.js';
+import {clearOrganizationSession,getOrganizationSession,openOrganizationWorkspace} from '@organization-api';
 import './styles/index.css';
 import './styles/organization.css';
 
@@ -21,8 +23,9 @@ const invitationDashboardRoute=routeParams.get('page')==='invitation-dashboard'|
 if(resetRoute)window.history.replaceState(null,'','/reset-password');
 if(invitationDashboardRoute)window.history.replaceState(null,'',window.location.pathname);
 const registrationRoute=['/register-company','/saas-demo','/organization-registration'].includes(currentPath);
-if(currentPath==='/'&&!invitationDashboardRoute)clearOrganizationSession();
-const demoSession=resetRoute||invitationRoute||invitationDashboardRoute?null:getOrganizationSession();
-const demoWorkspaceRoute=Boolean(!registrationRoute&&!invitationRoute&&!invitationDashboardRoute&&currentPath!=='/'&&demoSession?.activeOrganizationId);
+const demoBuild=typeof import.meta.env==='undefined'||import.meta.env.MODE==='demo';
+if(demoBuild&&currentPath==='/'&&!invitationDashboardRoute)clearOrganizationSession();
+const demoSession=!demoBuild||resetRoute||invitationRoute||invitationDashboardRoute?null:getOrganizationSession();
+const demoWorkspaceRoute=Boolean(demoBuild&&!registrationRoute&&!invitationRoute&&!invitationDashboardRoute&&currentPath!=='/'&&demoSession?.activeOrganizationId);
 if(demoWorkspaceRoute)openOrganizationWorkspace(demoSession);
-createRoot(document.getElementById('root')).render(<PreferencesProvider><OrganizationProvider>{invitationRoute?<AcceptInvitation/>:resetRoute?<PasswordRecovery onBack={()=>window.location.replace('/')}/>:currentPath==='/super-admin'?<SuperAdmin/>:registrationRoute||demoWorkspaceRoute?<OrganizationDemoFlow initialSession={demoSession} forceRegistration={registrationRoute}/>:<App/>}</OrganizationProvider></PreferencesProvider>);
+createRoot(document.getElementById('root')).render(<PreferencesProvider><OrganizationProvider>{invitationRoute?<AcceptInvitation/>:resetRoute?<PasswordRecovery onBack={()=>window.location.replace('/')}/>:currentPath==='/super-admin'?<SuperAdmin/>:registrationRoute&&!demoBuild?<OrganizationRegistration realMode onRegister={registerOrganization} onVerifyOtp={verifyOrganizationOtp} onResendOtp={resendOrganizationOtp}/>:registrationRoute||demoWorkspaceRoute?<OrganizationDemoFlow initialSession={demoSession} forceRegistration={registrationRoute}/>:<App/>}</OrganizationProvider></PreferencesProvider>);

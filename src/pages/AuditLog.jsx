@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {ArrowLeft,Download,Search} from 'lucide-react';
-import {getAuditLog} from '../data/organizationApi.js';
+import {getAuditLog} from '@organization-api';
 import {usePreferences} from '../components/PreferencesProvider.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
 

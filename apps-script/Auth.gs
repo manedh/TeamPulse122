@@ -5,10 +5,10 @@ function password_(value){require_(typeof value==='string'&&value.length>=12&&!b
 function digest_(value){return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,value,Utilities.Charset.UTF_8).map(b=>(b&255).toString(16).padStart(2,'0')).join('');}
 function hashPassword_(password){password_(password);const bytes=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,Utilities.getUuid()+Utilities.getUuid(),Utilities.Charset.UTF_8).slice(0,16).map(b=>b&255);return bcrypt.hashSync(password,'$2b$12$'+bcrypt.encodeBase64(bytes,16));}
 function publicUser_(u){return Object.fromEntries(SCHEMA.employees.map(k=>[k,u[k]||'']));}
-function limitAuth_(action){const props=PropertiesService.getScriptProperties();const key='AUTH_RATE_'+action;let r;try{r=JSON.parse(props.getProperty(key)||'null');}catch{}const now=Date.now();if(!r||now-r.start>=900000)r={start:now,count:0};require_(r.count<(action==='register'?20:150),'Too many requests. Please try again later.');r.count++;props.setProperty(key,JSON.stringify(r));}
+function limitAuth_(action,emailValue){const email=email_(emailValue),cache=CacheService.getScriptCache();const key='AUTH_RATE_'+action+'_'+digest_(email);let r;try{r=JSON.parse(cache.get(key)||'null');}catch{}const now=Date.now();if(!r||!Number.isFinite(r.start)||!Number.isFinite(r.count)||now-r.start>=900000)r={start:now,count:0};const maximum=action==='register'?20:action==='login'?150:action==='checkAccount'?30:action==='platformLogin'?30:10;require_(r.count<maximum,'Too many requests. Please try again later.');r.count++;cache.put(key,JSON.stringify(r),900);}
 function audit_(actor,action,target){append_('audit',{id:Utilities.getUuid(),actor,action,target,created:new Date().toISOString()});}
 function authentication_(action,p){
- limitAuth_(action);const email=email_(p.email);if(action==='register')password_(p.password);else require_(typeof p.password==='string'&&p.password.length>0&&!bcrypt.truncates(p.password),'Enter your password.');
+ const email=email_(p.email);limitAuth_(action,email);if(action==='register')password_(p.password);else require_(typeof p.password==='string'&&p.password.length>0&&!bcrypt.truncates(p.password),'Enter your password.');
  const existing=rows_('employees').find(e=>e.email.toLowerCase()===email);let credential=rows_('credentials').find(c=>c.email===email);
  if(action==='register'){
  require_(!credential,'This account already exists. Use Log in.');

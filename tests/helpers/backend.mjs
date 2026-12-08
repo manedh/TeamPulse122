@@ -6,12 +6,13 @@ import bcrypt from 'bcryptjs';
 const source=fs.readFileSync('apps-script/Code.gs','utf8');
 const auth=fs.readFileSync('apps-script/Auth.gs','utf8');
 const master=fs.readFileSync('apps-script/Master.gs','utf8');
+const platform=fs.readFileSync('apps-script/Platform.gs','utf8');
 const bcryptSource=fs.readFileSync('apps-script/Bcrypt.gs','utf8');
 export const password='My long password 2026!';
 const passwordHash=bcrypt.hashSync(password,12);
 
 export function backend(email='admin@company.test'){
- const schemaCtx=vm.createContext({});vm.runInContext(source+'\n'+master,schemaCtx);
+ const schemaCtx=vm.createContext({});vm.runInContext(source+'\n'+master+'\n'+platform,schemaCtx);
  const schemas=vm.runInContext('SCHEMA',schemaCtx),masterSchemas=vm.runInContext('MASTER_SCHEMAS_',schemaCtx);
  const tenantSheets={};
  const makeTenant=()=>Object.fromEntries(Object.entries(schemas).map(([key,headers])=>[key,[[...headers]]]));
@@ -31,7 +32,7 @@ export function backend(email='admin@company.test'){
  masterSheets.Organizations.push(['org-1','Sawai Associates','','','admin@company.test','','','','Asia/Kolkata','Active','sheet','admin@company.test','','','','','',new Date().toISOString()]);
  for(const row of sheets.employees.slice(1))if(row[2])masterSheets.OrgUsers.push([row[2].toLowerCase(),'org-1',new Date().toISOString()]);
  if(employee)masterSheets.TenantSessions.push([digest(token),'org-1','2099-01-01T00:00:00.000Z',new Date().toISOString(),'session']);
- const reads={},openIds=[],scriptCacheValues=new Map(),consoleErrors=[];let scriptLocked=false;
+ const reads={},openIds=[],scriptCacheValues=new Map(),consoleErrors=[],consoleLogs=[],emails=[],driveFiles=new Map(),driveFolders=new Map();let scriptLocked=false,spreadsheetSequence=0,folderSequence=0;
  const scriptCache={put:(key,value,seconds)=>scriptCacheValues.set(key,{value,expires:Date.now()+seconds*1000}),get:key=>{const item=scriptCacheValues.get(key);if(!item||item.expires<=Date.now()){scriptCacheValues.delete(key);return null;}return item.value;},remove:key=>scriptCacheValues.delete(key)};
  const sheetFor=(collection,destination)=>destination[collection]?({
   getDataRange:()=>({getValues:()=>{reads[collection]=(reads[collection]||0)+1;return destination[collection].map(row=>[...row]);}}),
@@ -45,21 +46,27 @@ export function backend(email='admin@company.test'){
   })
  }):null;
  const bookFor=(id,destination)=>({getId:()=>id,getSheetByName:key=>sheetFor(key,destination),insertSheet:key=>{destination[key]=[];return sheetFor(key,destination);}});
+ const iterator=items=>{let index=0;return {hasNext:()=>index<items.length,next:()=>items[index++]};};
+ const folderObject=id=>{const data=driveFolders.get(id);if(!data)throw Error('Unknown folder ID.');return {getId:()=>id,getName:()=>data.name,getFiles:()=>iterator([...data.files].map(fileId=>fileObject(fileId))),getFilesByName:name=>iterator([...data.files].filter(fileId=>driveFiles.get(fileId)?.name===name).map(fileId=>fileObject(fileId)))};};
+ const fileObject=id=>{const data=driveFiles.get(id);if(!data)throw Error('Unknown file ID.');return {getId:()=>id,getName:()=>data.name,setName:value=>{data.name=value;},getDescription:()=>data.description,setDescription:value=>{data.description=value;},getMimeType:()=>data.mime,getParents:()=>iterator([...data.parents].map(parent=>folderObject(parent))),moveTo:folder=>{data.parents.clear();data.parents.add(folder.getId());}};};
+ driveFolders.set('root',{name:'My Drive',files:new Set()});
  const properties={SPREADSHEET_ID:'sheet',MASTER_SPREADSHEET_ID:'master',ADMIN_EMAIL:'admin@company.test'};
  const ctx=vm.createContext({
-  console:{error:(...values)=>consoleErrors.push(values.map(String).join(' '))},
+  console:{error:(...values)=>consoleErrors.push(values.map(String).join(' ')),log:(...values)=>consoleLogs.push(values.map(String).join(' '))},
   PropertiesService:{getScriptProperties:()=>({getProperty:key=>properties[key]??null,setProperty:(key,value)=>properties[key]=value,deleteProperty:key=>delete properties[key]})},
-  SpreadsheetApp:{openById:id=>{openIds.push(id);if(id==='master')return bookFor(id,masterSheets);if(tenantSheets[id])return bookFor(id,tenantSheets[id]);throw Error('Unknown spreadsheet ID.');}},
+  SpreadsheetApp:{openById:id=>{openIds.push(id);if(id==='master')return bookFor(id,masterSheets);if(tenantSheets[id])return bookFor(id,tenantSheets[id]);throw Error('Unknown spreadsheet ID.');},create:name=>{const id='new-sheet-'+(++spreadsheetSequence);tenantSheets[id]={Sheet1:[['Sheet1']]};driveFiles.set(id,{name,description:'',mime:'application/vnd.google-apps.spreadsheet',parents:new Set(['root'])});driveFolders.get('root').files.add(id);return bookFor(id,tenantSheets[id]);}},
+  DriveApp:{getFoldersByName:name=>iterator([...driveFolders.entries()].filter(([,folder])=>folder.name===name).map(([id])=>folderObject(id))),getFolderById:id=>folderObject(id),createFolder:name=>{const id='folder-'+(++folderSequence);driveFolders.set(id,{name,files:new Set()});return folderObject(id);},getFilesByName:name=>iterator([...driveFiles.entries()].filter(([,file])=>file.name===name).map(([id])=>fileObject(id))),getFileById:id=>fileObject(id)},
+  MailApp:{sendEmail:message=>emails.push(message),getRemainingDailyQuota:()=>1000},
   ScriptApp:{getScriptId:()=> 'test-script'},
   CacheService:{getScriptCache:()=>scriptCache},
-  Utilities:{getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(_algorithm,value)=>Array.from(crypto.createHash('sha256').update(value).digest()).map(byte=>byte>127?byte-256:byte),formatDate:()=> '2026-10-14'},
+  Utilities:{getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(_algorithm,value)=>Array.from(crypto.createHash('sha256').update(value).digest()).map(byte=>byte>127?byte-256:byte),formatDate:(_date,zone,pattern)=>{try{new Intl.DateTimeFormat('en',{timeZone:zone}).format(new Date());}catch{throw Error('Invalid timezone.');}return pattern==='yyyy-MM-dd'?'2026-10-14':'2026';},newBlob:value=>({getBytes:()=>Array.from(Buffer.from(String(value),'utf8'))}),base64Decode:value=>Array.from(Buffer.from(value,'base64'))},
   LockService:{getScriptLock:()=>{let acquired=false;return {waitLock(){if(scriptLocked)throw Error('Script lock busy.');scriptLocked=true;acquired=true;},hasLock:()=>acquired,releaseLock(){if(acquired)scriptLocked=false;acquired=false;}};}}
  });
- vm.runInContext(bcryptSource,ctx);vm.runInContext(master,ctx);vm.runInContext(auth,ctx);vm.runInContext(source,ctx);
+ vm.runInContext(bcryptSource,ctx);vm.runInContext(master,ctx);vm.runInContext(platform,ctx);vm.runInContext(auth,ctx);vm.runInContext(source,ctx);
  const addOrganization=(id,spreadsheetId,organizationName=id)=>{
   tenantSheets[spreadsheetId]=makeTenant();
   masterSheets.Organizations.push([id,organizationName,'','','','','','','Asia/Kolkata','Active',spreadsheetId,'','','','','','',new Date().toISOString()]);
   return tenantSheets[spreadsheetId];
  };
- return {call:(action,payload={},customToken=token)=>ctx.api({action,payload,token:customToken}),sheets,masterSheets,tenantSheets,properties,ctx,token,reads,openIds,scriptCacheValues,consoleErrors,opens:()=>openIds.filter(id=>id!=='master').length,addOrganization,addOrgUser:(userEmail,organizationId)=>masterSheets.OrgUsers.push([userEmail.toLowerCase(),organizationId,new Date().toISOString()]),digest};
+ return {call:(action,payload={},customToken=token)=>ctx.api({action,payload,token:customToken}),callPlatform:(action,payload={},platformToken='')=>ctx.api({action,payload,platformToken}),sheets,masterSheets,tenantSheets,schemas,properties,ctx,token,reads,openIds,scriptCacheValues,consoleErrors,consoleLogs,emails,driveFiles,driveFolders,opens:()=>openIds.filter(id=>id!=='master').length,addOrganization,addOrgUser:(userEmail,organizationId)=>masterSheets.OrgUsers.push([userEmail.toLowerCase(),organizationId,new Date().toISOString()]),digest};
 }

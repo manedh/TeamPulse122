@@ -29,7 +29,7 @@ import React,{useState,useEffect,useRef} from 'react';
 
 import{LayoutDashboard,ClipboardList,MessageCircle,Users,FolderKanban,CheckSquare,Clock,CalendarDays,Megaphone,Settings,Search,Plus,ArrowUpRight,ChevronRight,LogOut,Menu,Activity,Check,X,AlertTriangle,Building2}from'lucide-react';
 import{emptyData,today,hasSession,setSession,request}from'./data/client.js';
-import{getOrganizationWorkspace}from'./data/organizationApi.js';
+import{getOrganizationWorkspace}from'@organization-api';
 import {captureLocation,locationMessage} from './utils/location.js';
 import Login from './pages/Login.jsx';
 import AuditLog from './pages/AuditLog.jsx';

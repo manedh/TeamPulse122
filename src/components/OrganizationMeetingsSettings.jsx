@@ -2,7 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {Edit2,Plus,Save,Trash2,X} from 'lucide-react';
 import {useOrganization} from './OrganizationProvider.jsx';
 import {usePreferences} from './PreferencesProvider.jsx';
-import {deleteMeeting,listMeetings,saveMeeting} from '../data/organizationApi.js';
+import {deleteMeeting,listMeetings,saveMeeting} from '@organization-api';
 import {meetingDaysLabel,validateMeeting} from '../utils/meetings.js';
 
 const days=[['Monday',1],['Tuesday',2],['Wednesday',3],['Thursday',4],['Friday',5],['Saturday',6],['Sunday',0]];

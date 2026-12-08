@@ -19,7 +19,7 @@ test('setupMaster creates all tabs idempotently and rejects blank or mismatched 
  const b=backend();
  const first=b.ctx.setupMaster(),before=Object.fromEntries(Object.entries(b.masterSheets).map(([key,rows])=>[key,rows.length]));
  const second=b.ctx.setupMaster();
- assert.deepEqual(Array.from(first.tabs),['Organizations','OrgUsers','PlatformAdmins','PlatformAudit','TenantSessions']);
+ assert.deepEqual(Array.from(first.tabs),['Organizations','OrgUsers','PlatformAdmins','PlatformAudit','TenantSessions','PlatformSessions','RegistrationRecords','OrganizationPlans']);
  assert.deepEqual(Array.from(second.tabs),Array.from(first.tabs));
  assert.deepEqual(Object.fromEntries(Object.entries(b.masterSheets).map(([key,rows])=>[key,rows.length])),before);
  b.properties.MASTER_SPREADSHEET_ID='';assert.throws(()=>b.ctx.setupMaster(),/MASTER_SPREADSHEET_ID/);
@@ -140,5 +140,5 @@ test('scheduled work continues after one organization fails',()=>{
 
 test('deployment bundler includes the Master Apps Script source',()=>{
  const bundler=fs.readFileSync('scripts/create-deployment.mjs','utf8');
- assert.match(bundler,/\['Bcrypt\.gs','Master\.gs','Code\.gs','Auth\.gs'\]/);
+ assert.match(bundler,/\['Bcrypt\.gs','Master\.gs','Platform\.gs','Code\.gs','Auth\.gs'\]/);
 });

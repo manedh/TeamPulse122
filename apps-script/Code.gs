@@ -27,11 +27,12 @@ const SCHEMA = {
 let requestBook_=null;
 let requestRows_=null,notificationActor_=null;
 let requestOrganization_=null;
+let requestProvisioning_=false;
 const SESSION_IDLE_TIMEOUT_MS=15*60*1000;
 const SESSION_MAX_AGE_MS=8*60*60*1000;
 function invalidateRows_(k){if(requestRows_&&requestOrganization_)delete requestRows_[requestOrganization_.id+':'+k];}
 function rows_(k){if(!requestRows_)return rowsUncached_(k);require_(requestOrganization_&&requestOrganization_.id,'Organization context is missing.');const cacheKey=requestOrganization_.id+':'+k;if(!Object.prototype.hasOwnProperty.call(requestRows_,cacheKey))requestRows_[cacheKey]=rowsUncached_(k);return requestRows_[cacheKey].map(row=>({...row}));}
-function spreadsheet_(){require_(requestOrganization_&&requestOrganization_.id&&requestOrganization_.spreadsheetId,'Organization context is missing.');if(requestBook_)return requestBook_;const organization=activeOrganizationById_(requestOrganization_.id);require_(organization.spreadsheetId===requestOrganization_.spreadsheetId,'Organization context does not match the Master registry.');return requestBook_=SpreadsheetApp.openById(organization.spreadsheetId)}
+function spreadsheet_(){require_(requestOrganization_&&requestOrganization_.id&&requestOrganization_.spreadsheetId,'Organization context is missing.');if(requestBook_)return requestBook_;if(requestProvisioning_){const organization=masterRows_('Organizations').find(row=>row.organizationId===requestOrganization_.id),registration=masterRows_('RegistrationRecords').find(row=>row.id===requestOrganization_.id);require_(organization&&organization.status==='Pending'&&organization.spreadsheetId===requestOrganization_.spreadsheetId&&registration&&registration.provisioningKey===organization.organizationId&&registration.spreadsheetId===organization.spreadsheetId,'Provisioning organization context is invalid.');return requestBook_=SpreadsheetApp.openById(organization.spreadsheetId);}const organization=activeOrganizationById_(requestOrganization_.id);require_(organization.spreadsheetId===requestOrganization_.spreadsheetId,'Organization context does not match the Master registry.');return requestBook_=SpreadsheetApp.openById(organization.spreadsheetId)}
 function withOrganizationContext_(organization,callback){
  require_(organization&&typeof organization.id==='string'&&typeof organization.spreadsheetId==='string'&&organization.spreadsheetId,'Invalid organization context.');
  const trusted=activeOrganizationById_(organization.id);require_(trusted.spreadsheetId===organization.spreadsheetId,'Organization context does not match the Master registry.');
@@ -44,12 +45,19 @@ function setup(){
  require_(organization,'Migrate the existing company or register this Admin email before running setup().');
  return withOrganizationContext_(organization,setupForCurrentOrganization_);
 }
-function setupForCurrentOrganization_(){
- const lock=LockService.getScriptLock();lock.waitLock(15000);
+function setupForCurrentOrganization_(provisioningAdmin,lockAlreadyHeld){
+ const lock=LockService.getScriptLock();if(!lockAlreadyHeld)lock.waitLock(15000);
  try{
- const props=PropertiesService.getScriptProperties();require_(props.getProperty('ADMIN_EMAIL'),'Set ADMIN_EMAIL in Script Properties before setup.');const email=email_(props.getProperty('ADMIN_EMAIL'));const book=spreadsheet_();
- if(!book.getSheetByName('credentials')||!rows_('credentials').some(c=>c.email===email))password_(props.getProperty('ADMIN_INITIAL_PASSWORD'));
- Object.keys(SCHEMA).forEach(k=>{let sheet=book.getSheetByName(k);if(!sheet){sheet=book.insertSheet(k);sheet.appendRow(SCHEMA[k]);sheet.setFrozenRows(1);}});
+ const props=PropertiesService.getScriptProperties();if(!provisioningAdmin)require_(props.getProperty('ADMIN_EMAIL'),'Set ADMIN_EMAIL in Script Properties before setup.');const email=email_(provisioningAdmin?provisioningAdmin.email:props.getProperty('ADMIN_EMAIL'));const book=spreadsheet_();
+ if(!provisioningAdmin&&(!book.getSheetByName('credentials')||!rows_('credentials').some(c=>c.email===email)))password_(props.getProperty('ADMIN_INITIAL_PASSWORD'));
+ Object.keys(SCHEMA).forEach(k=>{let sheet=book.getSheetByName(k);if(!sheet){sheet=book.insertSheet(k);sheet.appendRow(SCHEMA[k]);sheet.setFrozenRows(1);}else if(provisioningAdmin){const headers=sheet.getDataRange().getValues()[0]||[];require_(JSON.stringify(headers.slice(0,SCHEMA[k].length))===JSON.stringify(SCHEMA[k]),'Provisioned spreadsheet has incompatible '+k+' headers.');}});
+ if(provisioningAdmin){
+  const profiles=rows_('employees').filter(row=>String(row.email).toLowerCase()===email),credentials=rows_('credentials').filter(row=>String(row.email).toLowerCase()===email);
+  require_(profiles.length<=1&&credentials.length<=1,'Registration Admin account is duplicated.');
+  let admin=profiles[0];if(!admin){admin={id:Utilities.getUuid(),name:provisioningAdmin.adminName,email,role:'Admin',department:'Management',designation:provisioningAdmin.adminDesignation,status:'Active',created:new Date().toISOString(),joiningDate:Utilities.formatDate(new Date(),'Asia/Kolkata','yyyy-MM-dd'),phone:provisioningAdmin.phone||'',photo:'',employeeCode:'',reportingManagerId:''};append_('employees',admin);}else require_(admin.role==='Admin'&&admin.status==='Active','Existing registration Admin profile is incompatible.');
+  if(!credentials.length)append_('credentials',{id:Utilities.getUuid(),employeeId:admin.id,email,passwordHash:provisioningAdmin.passwordHash,failedAttempts:0,lockedUntil:'',created:new Date().toISOString(),lastLogin:''});else require_(credentials[0].employeeId===admin.id&&credentials[0].passwordHash===provisioningAdmin.passwordHash,'Existing registration Admin credential conflicts.');
+  return;
+ }
  const legacyPolicy=props.getProperty('LEAVE_POLICY');if(legacyPolicy&&!rows_('settings').some(row=>row.id==='leavePolicy')){JSON.parse(legacyPolicy);saveSheetSetting_('leavePolicy',legacyPolicy,'setup');}
  const employees=rows_('employees');const credentials=rows_('credentials');
  const matches=credentials.filter(c=>String(c.email).trim().toLowerCase()===email);
@@ -72,7 +80,7 @@ function setupForCurrentOrganization_(){
  }else{
  const password=props.getProperty('ADMIN_INITIAL_PASSWORD');password_(password);append_('credentials',{id:Utilities.getUuid(),employeeId:admin.id,email,passwordHash:hashPassword_(password),failedAttempts:0,lockedUntil:'',created:new Date().toISOString(),lastLogin:''});props.deleteProperty('ADMIN_INITIAL_PASSWORD');
  }
- }finally{lock.releaseLock();}
+ }finally{if(!lockAlreadyHeld)lock.releaseLock();}
 }
 function doGet(){return HtmlService.createHtmlOutputFromFile('Index').setTitle('TeamPulse')}
 function rowsUncached_(k){const sheet=spreadsheet_().getSheetByName(k);if(!sheet)throw Error('Run setup() before opening TeamPulse.');if(k==='tasks')return readTasks_(sheet);if(k==='leaves')return readLeaves_(sheet);const data=sheet.getDataRange().getValues();if(k==='attendance'&&JSON.stringify(data[0])===JSON.stringify(SCHEMA.attendance.slice(0,-1))){sheet.getRange(1,SCHEMA.attendance.length,1,1).setValues([['workMode']]);data[0]=SCHEMA.attendance;}if(k==='employees'){const headers=data[0]||[];require_(JSON.stringify(headers.slice(0,8))===JSON.stringify(SCHEMA.employees.slice(0,8)),'Unexpected columns in employees');for(let i=8;i<SCHEMA.employees.length;i++){if(headers[i]===undefined||headers[i]===''){sheet.getRange(1,i+1,1,1).setValues([[SCHEMA.employees[i]]]);headers[i]=SCHEMA.employees[i];}}data[0]=headers;}if(JSON.stringify((data[0]||[]).slice(0,SCHEMA[k].length))!==JSON.stringify(SCHEMA[k]))throw Error('Unexpected columns in '+k);return data.slice(1).filter(r=>r[0]).map(r=>Object.fromEntries(SCHEMA[k].map((h,i)=>[h,sheetValue_(h,r[i])])))}
@@ -154,13 +162,36 @@ function unknownPasswordResetRequest_(payload){
  finally{const remaining=2500-(Date.now()-started);if(remaining>0)Utilities.sleep(remaining);}
 }
 function unknownLogin_(payload){
- limitAuth_('login');email_(payload&&payload.email);require_(payload&&typeof payload.password==='string'&&payload.password.length>0&&!bcrypt.truncates(payload.password),'Enter your password.');
+ const email=email_(payload&&payload.email);limitAuth_('login',email);require_(payload&&typeof payload.password==='string'&&payload.password.length>0&&!bcrypt.truncates(payload.password),'Enter your password.');
  bcrypt.compareSync(payload.password,'$2b$12$LQv3c1yqBWVHxkd0LHAkCOYHVEfFQRH7V6M4K8E9Q0fR4/46.dJLS');throw Error('Email or password is incorrect.');
 }
-function api(req){requestBook_=null;requestRows_={};notificationActor_=null;requestOrganization_=null;try{require_(req&&typeof req.action==='string','Invalid request.');const organization=resolveOrganizationForRequest_(req);if(!organization&&req.action==='requestPasswordReset')return unknownPasswordResetRequest_(req.payload||{});if(!organization&&req.action==='verifyPasswordReset')throw resetOtpError_();if(!organization&&req.action==='login')unknownLogin_(req.payload||{});require_(organization,'Organization context is missing.');return withOrganizationContext_(organization,()=>apiScoped_(req));}catch(error){console.error('TeamPulse API request failed.');return {ok:false,code:error.code,error:error.message||'Unable to complete request.'};}finally{requestBook_=null;requestRows_=null;notificationActor_=null;requestOrganization_=null;}}
+const PUBLIC_ORGANIZATION_ACTIONS_=['registerOrganization','verifyOrganizationOtp','resendOrganizationOtp'];
+const PLATFORM_ACTIONS_=['platformLogin','platformSession','platformLogout','listOrganizations','getOrganization','approveOrganization','rejectOrganization','suspendOrganization','activateOrganization','updateOrganizationPlan','listPlatformAudit'];
+function api(req){
+ requestBook_=null;requestRows_={};notificationActor_=null;requestOrganization_=null;requestProvisioning_=false;let lock=null;
+ try{
+  require_(req&&typeof req.action==='string','Invalid request.');
+  require_(Utilities.newBlob(JSON.stringify(req)).getBytes().length<=32768,'Request exceeds 32 KB. Remove the logo and continue without it.');
+  const payload=req.payload||{};
+  if(PUBLIC_ORGANIZATION_ACTIONS_.includes(req.action)||PLATFORM_ACTIONS_.includes(req.action)){
+   lock=LockService.getScriptLock();lock.waitLock(30000);
+   if(req.action==='registerOrganization')return {ok:true,data:registerOrganization_(payload)};
+   if(req.action==='verifyOrganizationOtp')return {ok:true,data:verifyOrganizationOtp_(payload)};
+   if(req.action==='resendOrganizationOtp')return {ok:true,data:resendOrganizationOtp_(payload)};
+   return {ok:true,data:platformAction_(req.action,payload,req.platformToken)};
+  }
+  const organization=resolveOrganizationForRequest_(req);
+  if(!organization&&req.action==='requestPasswordReset')return unknownPasswordResetRequest_(payload);
+  if(!organization&&req.action==='verifyPasswordReset')throw resetOtpError_();
+  if(!organization&&req.action==='login')unknownLogin_(payload);
+  require_(organization,'Organization context is missing.');
+  return withOrganizationContext_(organization,()=>apiScoped_(req));
+ }catch(error){console.error('TeamPulse API request failed.');return {ok:false,code:error.code,error:error.message||'Unable to complete request.'};}
+ finally{requestBook_=null;requestRows_=null;notificationActor_=null;requestOrganization_=null;requestProvisioning_=false;if(lock&&lock.hasLock())lock.releaseLock();}
+}
 // API actions acquire a project-wide ScriptLock; requests across all organizations are serialized.
 function apiScoped_(req){requestBook_=null;requestRows_={};notificationActor_=null;const lock=LockService.getScriptLock();try{require_(req&&typeof req.action==='string','Invalid request.');if(!['bootstrap','accessHistory','attendanceSnapshot'].includes(req.action))lock.waitLock(30000);const p=req.payload||{};
- if(req.action==='checkAccount'){limitAuth_('checkAccount');email_(p.email);return {ok:true,data:{continue:true}};}
+ if(req.action==='checkAccount'){const email=email_(p.email);limitAuth_('checkAccount',email);return {ok:true,data:{continue:true}};}
  if(req.action==='requestPasswordReset')return {ok:true,data:requestPasswordReset_(p)};
  if(req.action==='verifyPasswordReset')return {ok:true,data:verifyPasswordReset_(p)};
  if(req.action==='resetPassword')return {ok:true,data:resetPassword_(p)};
@@ -221,7 +252,7 @@ function apiScoped_(req){requestBook_=null;requestRows_={};notificationActor_=nu
  require_(p.status!=='Rejected'||typeof p.rejectionReason==='string','A rejection reason is required.');const rejectionReason=p.status==='Rejected'?p.rejectionReason.trim():'';require_(p.status!=='Rejected'||rejectionReason.length>0&&rejectionReason.length<=1000,'A rejection reason between 1 and 1000 characters is required.');l.status=p.status;l.reviewer=u.id;l.rejectionReason=rejectionReason;update_('leaves',l);target=l.id}else if(req.action==='attendance'){if(p.requireLocation===true)require_(validLocation_(p.location),'A valid current location is required. Allow location and try again.');const closedAttendanceIds=[];const date=Utilities.formatDate(new Date(),'Asia/Kolkata','yyyy-MM-dd');const matches=rows_('attendance').filter(a=>String(a.employeeId)===String(u.id)&&a.date===date);let a=(p.kind==='out'&&p.attendanceId?matches.find(a=>String(a.id)===String(p.attendanceId)):null)||matches.find(a=>a.checkIn&&!a.checkOut)||matches[0];require_(['in','out'].includes(p.kind),'Invalid attendance action.');if(p.kind==='in'){require_(p.workMode===undefined||['Work from home','Work from office'].includes(p.workMode),'Choose a valid work mode.');require_(!matches.some(row=>row.checkIn&&!row.checkOut),'Punch out your open attendance before punching in again.');a={id:Utilities.getUuid(),employeeId:u.id,date,workMode:p.workMode||'',checkIn:new Date().toISOString(),checkOut:'',created:new Date().toISOString()};append_('attendance',a)}else{require_(a&&a.checkIn&&!a.checkOut,'No open punch-in for your account today. Attendance shown for other employees cannot be punched out by you.');a.checkOut=new Date().toISOString();update_('attendance',a);closedAttendanceIds.push(a.id);matches.filter(other=>other.id!==a.id&&other.checkIn&&!other.checkOut).forEach(other=>{other.checkOut=a.checkOut;update_('attendance',other);closedAttendanceIds.push(other.id);})}const event=accessEvent_(u,p.kind==='in'?'punchIn':'punchOut',p.location,a.id);target=a.id;if(p.compact===true){audit_(u.id,'attendance',a.id);return {ok:true,data:{attendance:a,event,closedAttendanceIds}};}}else throw Error('Unknown action.');append_('audit',{id:Utilities.getUuid(),actor:u.id,action:req.action,target,created:new Date().toISOString()});return {ok:true,data:{db:state_(u)}}}catch(e){console.error('TeamPulse API request failed.');return {ok:false,code:e.code,error:e.message||'Unable to complete request.'}}finally{requestBook_=null;requestRows_=null;notificationActor_=null;if(lock.hasLock())lock.releaseLock()}}
 
 
-function doPost(e){let r;try{const text=e&&e.postData&&e.postData.contents;require_(typeof text==='string'&&text.length<=65536,'Invalid request.');r=api(JSON.parse(text));}catch{r={ok:false,error:'Invalid request.'};}return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);}
+function doPost(e){let r;try{const text=e&&e.postData&&e.postData.contents;require_(typeof text==='string'&&Utilities.newBlob(text).getBytes().length<=32768,'Invalid request.');r=api(JSON.parse(text));}catch{r={ok:false,error:'Invalid request.'};}return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);}
 
 // Sheets auto-converts yyyy-MM-dd text into Date cells. Keep calendar dates separate from timestamps.
 function sheetValue_(field,value){

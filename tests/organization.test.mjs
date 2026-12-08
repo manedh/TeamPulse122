@@ -33,7 +33,7 @@ test('brand tokens automatically choose AA-readable text for light and dark them
 });
 
 test('organization registration validates fields, password bytes, and consent',()=>{
- const good={name:'Northwind',industry:'Technology',email:'hello@example.test',address:'Main street',country:'India',timezone:'Asia/Kolkata',adminName:'Sam Lee',adminEmail:'sam@example.test',password:'correct-horse',confirmPassword:'correct-horse',termsAccepted:true};
+ const good={name:'Northwind',industry:'Technology',size:'11-50',email:'hello@example.test',address:'Main street',country:'India',timezone:'Asia/Kolkata',adminName:'Sam Lee',adminDesignation:'Director',adminEmail:'sam@example.test',password:'correct-horse',confirmPassword:'correct-horse',termsAccepted:true};
  assert.deepEqual(validation.validateOrganizationRegistration(good),{});
  assert.equal(validation.validateOrganizationRegistration({...good,password:'a'.repeat(12),confirmPassword:'a'.repeat(12)})?.password,undefined);
  assert.match(validation.validateOrganizationRegistration({...good,password:'€'.repeat(25),confirmPassword:'€'.repeat(25)}).password,/72 UTF-8 bytes/);

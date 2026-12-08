@@ -8,6 +8,7 @@
     "build": "npm run build:web && node scripts/package-gas.mjs && node scripts/create-deployment.mjs",
     "test": "node --test tests/*.test.mjs",
     "build:web": "vite build",
+    "build:demo": "vite build --mode demo",
     "test:roles": "node --test tests/roles.test.mjs"
   },
   "dependencies": {
