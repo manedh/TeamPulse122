@@ -57,6 +57,10 @@ test('Super Admin organization data is an allowlisted, count-only view',async()=
  assert.doesNotMatch(page,/\b(employeeDirectory|attendance|leaveRequests|tasks|messages|documents)\b/);
  assert.match(page,/Private company records are hidden/);
  assert.match(page,/backend must enforce platform-admin authorization/);
+ assert.match(page,/Reference: \{errorCode\}/);
+ assert.match(page,/setErrorCode\(failure\.code\|\|'UNKNOWN'\)/);
+ assert.match(page,/Retry provisioning/);
+ assert.match(page,/retrySuperAdminOrganizationProvisioning\(pendingAction\.org\.id\)/);
 });
 
 test('status changes, plan controls and audit history persist through the mock API',async()=>{

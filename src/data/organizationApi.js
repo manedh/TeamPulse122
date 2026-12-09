@@ -298,6 +298,13 @@ export async function changeSuperAdminOrganizationStatus(organizationId,nextStat
  return platformOrganizationView(updated);
 }
 
+export async function retrySuperAdminOrganizationProvisioning(organizationId){
+ if(!demoBuild)return request('approveOrganization',{id:organizationId});
+ const organization=await getOrganization(organizationId);
+ if(!organization)throw new Error('Organization not found.');
+ return clone(organization);
+}
+
 export async function updateSuperAdminPlan(organizationId,{plan,employeeLimit,expiresAt='',reason=''}={}){
  if(!['Free','Pro'].includes(plan))throw new Error('Choose a Free or Pro plan.');
  if(employeeLimit===''||employeeLimit===null||employeeLimit===undefined)throw new Error('Employee limit is required.');

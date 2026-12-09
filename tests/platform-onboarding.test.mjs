@@ -162,7 +162,7 @@ test('approval resumes after interruption at every persisted provisioning state'
  for(const target of steps){
   const b=backend(),token=platform(b),{id,admin}=await registerAndVerify(b),original=b.ctx.provisioningStateStep_.bind(b.ctx);let interrupted=false;
   b.ctx.provisioningStateStep_=(record,step,changes,writer)=>{const saved=original(record,step,changes,writer);if(step===target&&!interrupted){interrupted=true;throw Error('simulated interruption after '+step);}return saved;};
-  const first=b.callPlatform('approveOrganization',{id},token);assert.equal(interrupted,true,target);assert.equal(first.ok,false,target);
+  const first=b.callPlatform('approveOrganization',{id},token);assert.equal(interrupted,true,target);assert.equal(first.ok,false,target);assert.equal(first.code,'PROVISION_REGISTRY_UPDATE_FAILED',target);
   const retry=b.callPlatform('approveOrganization',{id},token);assert.equal(retry.ok,true,target+': '+retry.error);
   const org=b.masterSheets.Organizations.find(row=>row[0]===id),registration=b.masterSheets.RegistrationRecords.find(row=>row[0]===id),spreadsheetId=registration[26],tenant=b.tenantSheets[spreadsheetId];
   assert.equal(org[9],'Active',target);assert.equal(registration[25],'Active',target);assert.ok(registration[29],target);
@@ -176,7 +176,7 @@ test('Drive provisioning uses saved file IDs, Advanced Drive, and the drive.file
  const source=await readFile(path.join(root,'apps-script/Platform.gs'),'utf8'),manifest=JSON.parse(await readFile(path.join(root,'apps-script/appsscript.json'),'utf8'));
  assert.match(source,/Drive\.Files\.create/);assert.match(source,/Drive\.Files\.get/);assert.match(source,/Drive\.Files\.update/);
  assert.doesNotMatch(source,/getFilesByName|getFoldersByName|DriveApp/);
- assert.match(source,/SpreadsheetApp\.create\('TeamPulse - '\+record\.companyName\),spreadsheetId=book\.getId\(\);record=provisioningStateStep_\(record,'SpreadsheetCreated'.*registration\);/);
+ assert.match(source,/appProperties has \{ key='teamPulseProvisioningKey'/);assert.match(source,/Drive\.Files\.create\(\{name:'TeamPulse - '\+record\.companyName,mimeType:DRIVE_SHEET_MIME_/);
  assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/drive.file'));
  assert.ok(!manifest.oauthScopes.includes('https://www.googleapis.com/auth/drive'));
  assert.ok(manifest.dependencies.enabledAdvancedServices.some(service=>service.userSymbol==='Drive'&&service.serviceId==='drive'&&service.version==='v3'));
@@ -185,12 +185,46 @@ test('Drive provisioning uses saved file IDs, Advanced Drive, and the drive.file
 test('failed tenant setup remains Pending and a retry reuses its only created spreadsheet',async()=>{
  const b=backend(),token=platform(b),{id}=await registerAndVerify(b);
  const originalAppend=b.ctx.append_;let fail=true;b.ctx.append_=(collection,row)=>{if(collection==='credentials'&&fail){fail=false;throw Error('simulated interruption');}return originalAppend(collection,row);};
- const first=b.callPlatform('approveOrganization',{id},token);assert.equal(first.ok,false);assert.equal(b.masterSheets.Organizations.at(-1)[9],'Pending');
+ const first=b.callPlatform('approveOrganization',{id},token);assert.equal(first.ok,false);assert.equal(first.code,'PROVISION_ADMIN_WRITE_FAILED');assert.equal(b.masterSheets.Organizations.at(-1)[9],'Pending');
  const spreadsheetId=b.masterSheets.Organizations.at(-1)[10];assert.ok(spreadsheetId);
  b.ctx.append_=originalAppend;
  const retry=b.callPlatform('approveOrganization',{id},token);assert.equal(retry.ok,true,retry.error);
  assert.equal([...b.driveFiles.values()].filter(file=>file.name==='TeamPulse - New Example Co').length,1);
  assert.equal(b.masterSheets.Organizations.at(-1)[9],'Active');
+});
+
+test('retry recovers a spreadsheet created before its registry ID could be saved',async()=>{
+ const b=backend(),token=platform(b),{id,admin}=await registerAndVerify(b),originalCreate=b.ctx.Drive.Files.create;let interrupted=false;
+ b.ctx.Drive.Files.create=(resource,...args)=>{const created=originalCreate(resource,...args);if(resource.mimeType==='application/vnd.google-apps.spreadsheet'&&!interrupted){interrupted=true;throw Error('simulated response interruption after file creation');}return created;};
+ const failed=b.callPlatform('approveOrganization',{id},token);assert.equal(failed.ok,false);assert.equal(failed.code,'PROVISION_SHEET_CREATE_FAILED');assert.equal(b.masterSheets.RegistrationRecords.find(row=>row[0]===id)[26],'');
+ b.ctx.Drive.Files.create=originalCreate;const retried=b.callPlatform('approveOrganization',{id},token);assert.equal(retried.ok,true,retried.error);
+ assert.equal([...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='TeamPulse - New Example Co').length,1);
+ assert.equal(b.masterSheets.OrgUsers.filter(row=>row[0]===admin).length,1);assert.equal(b.tenantSheets[b.masterSheets.Organizations.find(row=>row[0]===id)[10]].credentials.filter(row=>row[2]===admin).length,1);
+});
+
+test('provisioning reports distinct codes for Drive permission, quota, tabs, registry update and lock failures',async()=>{
+ const setup=async()=>{const b=backend(),token=platform(b),{id}=await registerAndVerify(b);return {b,token,id};};
+ for(const [message,code] of [['Drive permission denied.','PROVISION_DRIVE_PERMISSION'],['Service invoked too many times for one day.','PROVISION_QUOTA']]){
+  const {b,token,id}=await setup(),create=b.ctx.Drive.Files.create;b.ctx.Drive.Files.create=(resource,...args)=>{if(resource.mimeType==='application/vnd.google-apps.folder')throw Error(message);return create(resource,...args);};
+  const result=b.callPlatform('approveOrganization',{id},token);assert.equal(result.ok,false);assert.equal(result.code,code);assert.match(b.consoleErrors.join('\n'),new RegExp('code='+code+' exception=Error message='));
+ }
+ const tabs=await setup(),originalSetup=tabs.b.ctx.setupForCurrentOrganization_;tabs.b.ctx.setupForCurrentOrganization_=()=>{throw Error('simulated tab/header setup failure');};
+ assert.equal(tabs.b.callPlatform('approveOrganization',{id:tabs.id},tabs.token).code,'PROVISION_TABS_FAILED');tabs.b.ctx.setupForCurrentOrganization_=originalSetup;
+ const registry=await setup(),originalStep=registry.b.ctx.provisioningStateStep_.bind(registry.b.ctx);let failedRegistryWrite=false;registry.b.ctx.provisioningStateStep_=(record,step,changes,writer)=>{if(step==='Active'&&!failedRegistryWrite){failedRegistryWrite=true;throw Error('simulated status registry write failure');}return originalStep(record,step,changes,writer);};
+ assert.equal(registry.b.callPlatform('approveOrganization',{id:registry.id},registry.token).code,'PROVISION_REGISTRY_UPDATE_FAILED');const partial=registry.b.callPlatform('getOrganization',{id:registry.id},registry.token);assert.equal(partial.data.status,'Active');assert.equal(partial.data.provisioningError,'PROVISION_REGISTRY_UPDATE_FAILED');registry.b.ctx.provisioningStateStep_=originalStep;assert.equal(registry.b.callPlatform('approveOrganization',{id:registry.id},registry.token).ok,true);
+ const lock=await setup();lock.b.ctx.LockService={getScriptLock:()=>({waitLock(){throw Error('Lock timed out.');},hasLock:()=>false,releaseLock(){}})};assert.equal(lock.b.callPlatform('approveOrganization',{id:lock.id},lock.token).code,'LOCK_TIMEOUT');
+});
+
+test('provisioning reports registry configuration/read/schema, folder, Drive verification and OrgUsers failures',async()=>{
+ const setup=async()=>{const b=backend(),token=platform(b),{id}=await registerAndVerify(b);return {b,token,id};};
+ const config=await setup();delete config.b.properties.MASTER_SPREADSHEET_ID;assert.equal(config.b.callPlatform('approveOrganization',{id:config.id},config.token).code,'CONFIG_MISSING');
+ const allowlist=await setup();allowlist.b.properties.TEST_RESOURCE_ALLOWLIST=JSON.stringify({scriptId:'other',masterSpreadsheetId:'master',organizationSpreadsheetIds:['sheet']});assert.equal(allowlist.b.callPlatform('approveOrganization',{id:allowlist.id},allowlist.token).code,'ALLOWLIST_BLOCKED');
+ const schema=await setup();schema.b.masterSheets.Organizations[0][0]='broken';assert.equal(schema.b.callPlatform('approveOrganization',{id:schema.id},schema.token).code,'REGISTRY_SCHEMA_MISMATCH');
+ const read=await setup(),replace=read.b.ctx.replaceMasterRecord_.bind(read.b.ctx);read.b.ctx.replaceMasterRecord_=(name,key,value)=>{if(name==='RegistrationRecords')throw Error('simulated registry read failure');return replace(name,key,value);};assert.equal(read.b.callPlatform('approveOrganization',{id:read.id},read.token).code,'REGISTRY_READ_FAILED');
+ const folder=await setup(),create=folder.b.ctx.Drive.Files.create;folder.b.ctx.Drive.Files.create=(resource,...args)=>{if(resource.mimeType==='application/vnd.google-apps.folder')throw Error('simulated folder create failure');return create(resource,...args);};assert.equal(folder.b.callPlatform('approveOrganization',{id:folder.id},folder.token).code,'PROVISION_DRIVE_FOLDER_FAILED');
+ const verify=await setup(),update=verify.b.ctx.Drive.Files.update;verify.b.ctx.Drive.Files.update=()=>{throw Error('simulated drive verification failure');};assert.equal(verify.b.callPlatform('approveOrganization',{id:verify.id},verify.token).code,'PROVISION_DRIVE_VERIFY_FAILED');
+ const orgUser=await setup();orgUser.b.ctx.ensureOrganizationUser_=()=>{throw Error('simulated OrgUsers write failure');};assert.equal(orgUser.b.callPlatform('approveOrganization',{id:orgUser.id},orgUser.token).code,'PROVISION_ORG_USER_WRITE_FAILED');
+ const logs=[...config.b.consoleErrors,...allowlist.b.consoleErrors,...schema.b.consoleErrors,...read.b.consoleErrors,...folder.b.consoleErrors,...verify.b.consoleErrors,...orgUser.b.consoleErrors].join('\n');for(const secret of ['owner@example.test','registration-pass-1',config.token,config.id])assert.equal(logs.includes(secret),false,`provisioning log must not contain ${secret}`);
 });
 
 test('two newly approved organizations receive isolated tenant data and dynamic TEST allowlist access',async()=>{

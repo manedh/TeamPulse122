@@ -30,6 +30,7 @@ export async function changeSuperAdminOrganizationStatus(organizationId,nextStat
  if(normalized.length>500)throw new Error('Reason must be 500 characters or fewer.');
  return request(action,{id:organizationId,reason:normalized});
 }
+export async function retrySuperAdminOrganizationProvisioning(organizationId){return request('approveOrganization',{id:organizationId});}
 export async function updateSuperAdminPlan(organizationId,{plan,employeeLimit,expiresAt='',reason=''}={}){
  if(!['Free','Pro'].includes(plan))throw new Error('Choose a Free or Pro plan.');
  if(employeeLimit===''||employeeLimit===null||employeeLimit===undefined)throw new Error('Employee limit is required.');

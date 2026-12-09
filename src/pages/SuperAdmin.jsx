@@ -4,7 +4,7 @@ import {useOrganization} from '../components/OrganizationProvider.jsx';
 import {usePreferences} from '../components/PreferencesProvider.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
 import {
- changeSuperAdminOrganizationStatus,getSuperAdminRole,listPlatformAuditLog,listSuperAdminOrganizations,platformAdminLogin,platformAdminLogout,resetDemoData,updateSuperAdminPlan
+ changeSuperAdminOrganizationStatus,getSuperAdminRole,listPlatformAuditLog,listSuperAdminOrganizations,platformAdminLogin,platformAdminLogout,resetDemoData,retrySuperAdminOrganizationProvisioning,updateSuperAdminPlan
 } from '@organization-api';
 import {getSuperAdminAllowedStatuses,serializePlatformAuditCsv} from '../utils/superAdmin.js';
 import '../styles/superAdmin.css';
@@ -70,7 +70,7 @@ export default function SuperAdmin(){
  const [auditRows,setAuditRows]=useState([]);
  const [loading,setLoading]=useState(true);
  const [loaded,setLoaded]=useState(false);
- const [error,setError]=useState('');
+ const [error,setError]=useState(''),[errorCode,setErrorCode]=useState('');
  const [query,setQuery]=useState('');
  const [statusFilter,setStatusFilter]=useState('All');
  const [queue,setQueue]=useState('all');
@@ -154,6 +154,7 @@ export default function SuperAdmin(){
  const pageCount=Math.max(1,Math.ceil(filtered.length/pageSize));
  const visible=filtered.slice(page*pageSize,(page+1)*pageSize);
  const activeActions=selected?getSuperAdminAllowedStatuses(selected.status):[];
+ const provisioningIncomplete=Boolean(selected?.status==='Active'&&(selected.provisioningError||selected.provisioningState&&selected.provisioningState!=='Active'));
  const auditFiltered=useMemo(()=>{
   const search=auditQuery.trim().toLowerCase();
   return auditRows.filter(row=>{
@@ -183,8 +184,9 @@ export default function SuperAdmin(){
   event.preventDefault();
   if(!pendingAction)return;
   setError('');
+  setErrorCode('');
   try{
-   const updated=await changeSuperAdminOrganizationStatus(pendingAction.org.id,pendingAction.status,reason,pendingAction.org.status);
+   const updated=pendingAction.retryProvisioning?await retrySuperAdminOrganizationProvisioning(pendingAction.org.id):await changeSuperAdminOrganizationStatus(pendingAction.org.id,pendingAction.status,reason,pendingAction.org.status);
    setSelected(updated);
    setPendingAction(null);
    setReason('');
@@ -192,6 +194,7 @@ export default function SuperAdmin(){
    await loadData();
   }catch(failure){
    setError(failure.message);
+   setErrorCode(failure.code||'UNKNOWN');
   }
  }
 
@@ -275,7 +278,7 @@ export default function SuperAdmin(){
   <div className="orgadmin-privacy" role="note">{t("Private company records are hidden. Access requires the organization's consent and is audited.")}</div>
   {/* This mock role gate is for preview only; the backend must enforce platform-admin authorization on every request. */}
   {!authorized?<section className="orgadmin-gate superadmin-not-authorized" role="status"><Building2 size={22}/><h2>{t('Not authorized')}</h2><p>{t('A platform-admin session is required to view this area.')}</p></section>:<>
-   {error&&<p role="alert" className="error">{t(error)}</p>}
+   {error&&<p role="alert" className="error">{t(error)}{errorCode&&<small>Reference: {errorCode}</small>}</p>}
    {!loaded&&loading?<section className="panel superadmin-loading" role="status">{t('Loading organizations and platform audit log...')}</section>:
     !loaded&&error?<section className="panel superadmin-loading"><p>{t('Unable to load Super Admin data.')}</p><button type="button" onClick={loadData}>{t('Retry')}</button></section>:<>
      <section className="superadmin-summary" aria-label={t('Organization summary')}>
@@ -378,6 +381,7 @@ export default function SuperAdmin(){
       </li>)}</ol>:<p>{t('No status history recorded.')}</p>}
      </section>
      <div className="orgadmin-actions superadmin-status-actions">
+      {provisioningIncomplete&&<button type="button" className="primary" onClick={()=>{setPendingAction({org:selected,status:'Active',retryProvisioning:true});setReason('');}}>{t('Retry provisioning')}</button>}
       {activeActions.map(status=><button type="button" key={status} className={status==='Rejected'?'orgadmin-danger':'primary'} onClick={()=>{setPendingAction({org:selected,status});setReason('');}}>
        {actionLabel(status,selected.status,t)}
       </button>)}
@@ -388,9 +392,10 @@ export default function SuperAdmin(){
 
   {pendingAction&&authorized&&<div className="superadmin-overlay superadmin-confirm-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)setPendingAction(null);}}>
    <section className="modal superadmin-confirm" role="dialog" aria-modal="true" aria-labelledby="superadmin-confirm-title" onKeyDown={event=>handleDialogKeyDown(event,()=>setPendingAction(null))}>
-    <div className="panelhead"><h2 id="superadmin-confirm-title">{t('Confirm {action}',{action:actionLabel(pendingAction.status,pendingAction.org.status,t)})}</h2><button type="button" aria-label={t('Close confirmation dialog')} onClick={()=>setPendingAction(null)}><X size={18}/></button></div>
+    <div className="panelhead"><h2 id="superadmin-confirm-title">{t(pendingAction.retryProvisioning?'Confirm provisioning retry':'Confirm {action}',{action:actionLabel(pendingAction.status,pendingAction.org.status,t)})}</h2><button type="button" aria-label={t('Close confirmation dialog')} onClick={()=>setPendingAction(null)}><X size={18}/></button></div>
     <form className="superadmin-confirm-body" onSubmit={confirmAction}>
-     <p>{t('Change {organization} to {status}?',{organization:pendingAction.org.name,status:t(pendingAction.status)})}</p>
+     <p>{t(pendingAction.retryProvisioning?'Retry organization provisioning for {organization}?':'Change {organization} to {status}?',{organization:pendingAction.org.name,status:t(pendingAction.status)})}</p>
+     {error&&<p role="alert" className="error">{t(error)}{errorCode&&<small>Reference: {errorCode}</small>}</p>}
      <label>{t(requiresReason?'Reason (required)':'Reason (optional)')}
       <textarea autoFocus value={reason} maxLength={500} minLength={requiresReason?10:0} required={Boolean(requiresReason)} onChange={event=>setReason(event.target.value)} aria-describedby="superadmin-reason-help"/>
      </label>

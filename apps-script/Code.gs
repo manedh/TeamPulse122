@@ -178,7 +178,7 @@ function api(req){
    if(!SUPPORTED_ACTIONS_.has(req.action))throw unknownActionError_();
   const payload=req.payload||{};
   if(PUBLIC_ORGANIZATION_ACTIONS_.includes(req.action)||PLATFORM_ACTIONS_.includes(req.action)){
-   lock=LockService.getScriptLock();try{lock.waitLock(30000);}catch(lockError){if(req.action==='registerOrganization'||req.action==='resendOrganizationOtp')throw registrationError_(lockError,'LOCK_TIMEOUT');throw lockError;}
+   lock=LockService.getScriptLock();try{lock.waitLock(30000);}catch(lockError){if(req.action==='registerOrganization'||req.action==='resendOrganizationOtp')throw registrationError_(lockError,'LOCK_TIMEOUT');if(req.action==='approveOrganization')throw provisioningError_(lockError,'LOCK_TIMEOUT');throw lockError;}
    if(req.action==='registerOrganization')return {ok:true,data:registerOrganization_(payload)};
    if(req.action==='verifyOrganizationOtp')return {ok:true,data:verifyOrganizationOtp_(payload)};
    if(req.action==='resendOrganizationOtp')return {ok:true,data:resendOrganizationOtp_(payload)};
@@ -190,7 +190,7 @@ function api(req){
   if(!organization&&req.action==='login')unknownLogin_(payload);
   require_(organization,'Organization context is missing.');
   return withOrganizationContext_(organization,()=>apiScoped_(req));
- }catch(error){if(req&&['registerOrganization','resendOrganizationOtp'].includes(req.action)){const failure=registrationError_(error,'UNKNOWN');logRegistrationFailure_(failure.code,failure);return {ok:false,code:failure.code,error:failure.message};}console.error('TeamPulse API request failed.');return {ok:false,code:error.code,error:error.message||'Unable to complete request.'};}
+ }catch(error){if(req&&['registerOrganization','resendOrganizationOtp'].includes(req.action)){const failure=registrationError_(error,'UNKNOWN');logRegistrationFailure_(failure.code,failure);return {ok:false,code:failure.code,error:failure.message};}if(req&&req.action==='approveOrganization'){if(error&&error.code==='UNAUTHENTICATED')return {ok:false,code:error.code,error:error.message};const failure=provisioningError_(error,'UNKNOWN');logProvisioningFailure_(failure.code,failure);return {ok:false,code:failure.code,error:failure.message};}console.error('TeamPulse API request failed.');return {ok:false,code:error.code,error:error.message||'Unable to complete request.'};}
  finally{requestBook_=null;requestRows_=null;notificationActor_=null;requestOrganization_=null;requestProvisioning_=false;if(lock&&lock.hasLock())lock.releaseLock();}
 }
 // API actions acquire a project-wide ScriptLock; requests across all organizations are serialized.
