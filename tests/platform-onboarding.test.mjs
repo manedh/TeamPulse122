@@ -59,16 +59,41 @@ test('email verification expires, caps attempts, and resend is rate limited',()=
  const attempts=backend();attempts.ctx.setupMaster();register(attempts);const code=otpFrom(attempts);
  for(let index=0;index<5;index++)assert.equal(attempts.call('verifyOrganizationOtp',{email:'owner@example.test',otp:code==='000000'?'000001':'000000'},'').ok,false);
  assert.match(attempts.call('verifyOrganizationOtp',{email:'owner@example.test',otp:code},'').error,/Too many incorrect codes/);
- assert.equal(attempts.call('resendOrganizationOtp',{email:'owner@example.test'},'').ok,true);
+ const resend=attempts.call('resendOrganizationOtp',{email:'owner@example.test'},'');assert.equal(resend.ok,true);assert.equal(resend.data.sent,false);assert.ok(resend.data.retryAfterSeconds>0&&resend.data.retryAfterSeconds<=60);
  assert.equal(attempts.emails.length,1,'one-minute resend limit does not send another message immediately');
 });
 
-test('email uniqueness returns a neutral response and auth limits are per email',()=>{
+test('email collisions do not claim that a code was sent and auth limits are per email',()=>{
  const b=backend();b.ctx.setupMaster();b.masterSheets.OrgUsers.push(['taken@example.test','org-1',new Date().toISOString()]);
- const result=register(b,{adminEmail:'taken@example.test'});assert.equal(result.ok,true);assert.match(result.data.message,/If this address is eligible/);assert.equal(b.emails.length,0);
+ const result=register(b,{adminEmail:'taken@example.test'});assert.equal(result.ok,true);assert.equal(result.data.sent,false);assert.match(result.data.message,/could not start email verification/);assert.equal(b.emails.length,0);
  for(let i=0;i<10;i++)assert.doesNotThrow(()=>b.ctx.limitAuth_('testLimit','one@example.test'));
  assert.throws(()=>b.ctx.limitAuth_('testLimit','one@example.test'),/Too many requests/);
  assert.doesNotThrow(()=>b.ctx.limitAuth_('testLimit','two@example.test'));
+});
+
+test('mail service failures return a clear error, log only a safe reason, and create no Pending organization',()=>{
+ const b=backend();b.ctx.setupMaster();b.ctx.MailApp={getRemainingDailyQuota:()=>10,sendEmail:()=>{throw Error('Service invoked too many times for one day: email. password=private-value token=private-value OTP=123456');}};
+ const response=register(b);assert.equal(response.ok,false);assert.equal(response.code,'MAIL_QUOTA');assert.match(response.error,/email sending limit has been reached/);
+ assert.equal(b.masterSheets.Organizations.length,2);assert.equal(b.emails.length,0);
+ const headers=b.masterSheets.RegistrationRecords[0],record=b.masterSheets.RegistrationRecords[1];assert.equal(record[headers.indexOf('state')],'OTP_SEND_FAILED');assert.equal(record[headers.indexOf('otpHash')],'');
+ const logs=b.consoleErrors.join('\n');assert.match(logs,/Registration OTP email failed \(MAIL_QUOTA\)/);for(const secret of ['private-value','123456'])assert.equal(logs.includes(secret),false);
+});
+
+test('mail failures are categorized without logging provider details',()=>{
+ const b=backend();
+ for(const [reason,code] of [['You do not have permission to send mail.','MAIL_PERMISSION'],['Invalid recipient address.','MAIL_INVALID_ADDRESS']]){const failure=b.ctx.registrationMailFailure_(Error(reason));assert.equal(failure.code,code);assert.match(failure.message,/email|mail|address/i);}
+ assert.equal(b.consoleErrors.join('\n').includes('Invalid recipient address'),false);assert.equal(b.consoleErrors.join('\n').includes('permission to send'),false);
+});
+
+test('a later registration attempt resends an OTP for the same unfinished registration',()=>{
+ const b=backend();b.ctx.setupMaster();const first=register(b);assert.equal(first.ok,true);assert.equal(first.data.sent,true);assert.equal(b.emails.length,1);
+ const headers=b.masterSheets.RegistrationRecords[0],record=b.masterSheets.RegistrationRecords[1],previousHash=record[headers.indexOf('otpHash')];record[headers.indexOf('otpSentAt')]=new Date(Date.now()-61_000).toISOString();
+ const second=register(b);assert.equal(second.ok,true,second.error);assert.equal(second.data.sent,true);assert.equal(b.emails.length,2);assert.notEqual(record[headers.indexOf('otpHash')],previousHash);assert.equal(b.masterSheets.Organizations.length,2);
+});
+
+test('registration reports the resend limit instead of pretending to send another code',()=>{
+ const b=backend();b.ctx.setupMaster();register(b);const headers=b.masterSheets.RegistrationRecords[0],record=b.masterSheets.RegistrationRecords[1];record[headers.indexOf('otpSentAt')]=new Date(Date.now()-61_000).toISOString();record[headers.indexOf('resendCount')]=5;
+ const retry=register(b);assert.equal(retry.ok,true);assert.equal(retry.data.sent,false);assert.equal(retry.data.code,'OTP_RESEND_LIMIT');assert.equal(b.emails.length,1);
 });
 
 test('logo server validation accepts supported signatures, rejects spoofed SVG, and bounds requests',()=>{

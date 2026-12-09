@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {readFile} from 'node:fs/promises';
+import {backend} from './helpers/backend.mjs';
 
 const storage=new Map();
 globalThis.sessionStorage={
@@ -105,6 +107,18 @@ test('unknown backend actions return the configured backend guidance',async()=>{
  globalThis.window={};globalThis.fetch=async()=>({json:async()=>({ok:false,code:'UNKNOWN_ACTION',error:'The configured Apps Script backend does not recognise this action. Check the backend URL and deployment version.'})});
  try{await assert.rejects(client.request('unknownBackendAction'),/Check the backend URL and deployment version/);}
  finally{globalThis.fetch=previousFetch;if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;}
+});
+
+test('registration mail failures are surfaced to the caller and public request sends no stored token',async()=>{
+ const previousFetch=globalThis.fetch,previousWindow=globalThis.window,b=backend();let sentBody;b.ctx.setupMaster();b.ctx.MailApp={getRemainingDailyQuota:()=>10,sendEmail:()=>{throw Error('Service invoked too many times for one day. private OTP 123456 private password private token');}};
+ globalThis.window={};globalThis.fetch=async(_url,options)=>{sentBody=JSON.parse(options.body);return {json:async()=>b.ctx.api(sentBody)};};
+ client.setSession('stale-tenant-session');
+ try{
+  await assert.rejects(client.request('registerOrganization',{name:'New Example Co',industry:'Technology',size:'11-50',email:'company@example.test',phone:'',address:'10 Main Street',country:'India',timezone:'Asia/Kolkata',adminName:'Taylor Admin',adminDesignation:'Director',adminEmail:'owner@example.test',password:'registration-pass-1',confirmPassword:'registration-pass-1',termsAccepted:true}),/email sending limit has been reached/);
+  assert.equal('token' in sentBody,false);assert.equal('platformToken' in sentBody,false);assert.equal(b.masterSheets.Organizations.length,2);assert.equal(b.emails.length,0);
+  const ui=await readFile('src/pages/OrganizationRegistration.jsx','utf8');assert.match(ui,/catch\(error\)\{setErrors\(\{form:error\.message/);assert.match(ui,/errors\.form&&<p className="orgregister-error" role="alert">/);assert.match(ui,/result\?\.sent===false&&!Number\(result\.retryAfterSeconds\)\)throw new Error/);assert.match(ui,/Resend code in \{seconds\}s/);assert.match(ui,/disabled=\{busy\|\|resendCooldown>0\}/);
+ }
+ finally{client.setSession('');globalThis.fetch=previousFetch;if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;}
 });
 
 test('unauthenticated responses clear only the matching session type',async()=>{
