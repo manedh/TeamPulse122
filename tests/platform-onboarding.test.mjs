@@ -65,7 +65,7 @@ test('email verification expires, caps attempts, and resend is rate limited',()=
 
 test('email collisions do not claim that a code was sent and auth limits are per email',()=>{
  const b=backend();b.ctx.setupMaster();b.masterSheets.OrgUsers.push(['taken@example.test','org-1',new Date().toISOString()]);
- const result=register(b,{adminEmail:'taken@example.test'});assert.equal(result.ok,true);assert.equal(result.data.sent,false);assert.match(result.data.message,/could not start email verification/);assert.equal(b.emails.length,0);
+ const result=register(b,{adminEmail:'taken@example.test'});assert.equal(result.ok,false);assert.equal(result.code,'REGISTRATION_CONFLICT');assert.match(result.error,/could not start verification/);assert.equal(b.emails.length,0);
  for(let i=0;i<10;i++)assert.doesNotThrow(()=>b.ctx.limitAuth_('testLimit','one@example.test'));
  assert.throws(()=>b.ctx.limitAuth_('testLimit','one@example.test'),/Too many requests/);
  assert.doesNotThrow(()=>b.ctx.limitAuth_('testLimit','two@example.test'));
@@ -76,13 +76,32 @@ test('mail service failures return a clear error, log only a safe reason, and cr
  const response=register(b);assert.equal(response.ok,false);assert.equal(response.code,'MAIL_QUOTA');assert.match(response.error,/email sending limit has been reached/);
  assert.equal(b.masterSheets.Organizations.length,2);assert.equal(b.emails.length,0);
  const headers=b.masterSheets.RegistrationRecords[0],record=b.masterSheets.RegistrationRecords[1];assert.equal(record[headers.indexOf('state')],'OTP_SEND_FAILED');assert.equal(record[headers.indexOf('otpHash')],'');
- const logs=b.consoleErrors.join('\n');assert.match(logs,/Registration OTP email failed \(MAIL_QUOTA\)/);for(const secret of ['private-value','123456'])assert.equal(logs.includes(secret),false);
+ const logs=b.consoleErrors.join('\n');assert.match(logs,/code=MAIL_QUOTA exception=Error message=/);for(const secret of ['private-value','123456','owner@example.test'])assert.equal(logs.includes(secret),false);
 });
 
 test('mail failures are categorized without logging provider details',()=>{
  const b=backend();
- for(const [reason,code] of [['You do not have permission to send mail.','MAIL_PERMISSION'],['Invalid recipient address.','MAIL_INVALID_ADDRESS']]){const failure=b.ctx.registrationMailFailure_(Error(reason));assert.equal(failure.code,code);assert.match(failure.message,/email|mail|address/i);}
+ for(const [reason,code] of [['You do not have permission to send mail.','MAIL_PERMISSION'],['Invalid recipient address.','RECIPIENT_INVALID']]){const failure=b.ctx.registrationMailFailure_(Error(reason));assert.equal(failure.code,code);assert.match(failure.message,/email|mail|address/i);}
  assert.equal(b.consoleErrors.join('\n').includes('Invalid recipient address'),false);assert.equal(b.consoleErrors.join('\n').includes('permission to send'),false);
+});
+
+test('registration failures return distinct safe codes for mail, registry, configuration, allowlist, lock and OTP failures',()=>{
+ const mailCases=[['Service invoked too many times for one day.','MAIL_QUOTA'],['You do not have permission to send mail.','MAIL_PERMISSION'],['Invalid recipient address.','RECIPIENT_INVALID'],['Temporary provider outage.','MAIL_SEND_FAILED']];
+ for(const [message,code] of mailCases){const b=backend();b.ctx.setupMaster();b.ctx.MailApp={getRemainingDailyQuota:()=>10,sendEmail:()=>{throw Error(message);}};const result=register(b);assert.equal(result.ok,false);assert.equal(result.code,code);assert.match(result.error,/^[^@\n]+$/);assert.equal(b.masterSheets.Organizations.length,2);assert.match(b.consoleErrors.join('\n'),new RegExp('code='+code+' exception=Error message='));}
+ const config=backend();config.ctx.setupMaster();delete config.properties.MASTER_SPREADSHEET_ID;assert.equal(register(config).code,'CONFIG_MISSING');
+ const allowlist=backend();allowlist.ctx.setupMaster();allowlist.properties.TEST_RESOURCE_ALLOWLIST=JSON.stringify({scriptId:'other-test-script',masterSpreadsheetId:'master',organizationSpreadsheetIds:['tenant-test']});assert.equal(register(allowlist).code,'ALLOWLIST_BLOCKED');
+ const notReady=backend();delete notReady.masterSheets.RegistrationRecords;assert.equal(register(notReady).code,'REGISTRY_NOT_READY');
+ const read=backend();read.ctx.setupMaster();read.ctx.masterRows_=()=>{throw Error('registry unavailable');};assert.equal(register(read).code,'REGISTRY_READ_FAILED');
+ const write=backend();write.ctx.setupMaster();write.ctx.appendMasterRecord_=()=>{throw Error('sheet write unavailable');};assert.equal(register(write).code,'REGISTRY_WRITE_FAILED');
+ const lock=backend();lock.ctx.LockService={getScriptLock:()=>({waitLock(){throw Error('Lock timed out.');},hasLock:()=>false,releaseLock(){}})};assert.equal(register(lock).code,'LOCK_TIMEOUT');
+ const otp=backend();otp.ctx.setupMaster();otp.ctx.otpCode_=()=>{throw Error('random source failed');};assert.equal(register(otp).code,'OTP_GENERATION_FAILED');
+ const collision=backend();collision.ctx.setupMaster();collision.masterSheets.OrgUsers.push(['taken@example.test','org-1',new Date().toISOString()]);assert.equal(register(collision,{adminEmail:'taken@example.test'}).code,'REGISTRATION_CONFLICT');
+ const invalid=backend();invalid.ctx.setupMaster();assert.equal(register(invalid,{adminEmail:'not-an-email'}).code,'RECIPIENT_INVALID');
+ const rate=backend();rate.ctx.setupMaster();for(let index=0;index<10;index++)rate.ctx.limitAuth_('registerOrganization','owner@example.test');assert.equal(register(rate).code,'RATE_LIMITED');
+ const verified=backend();verified.ctx.setupMaster();register(verified);assert.equal(verified.call('verifyOrganizationOtp',{email:'owner@example.test',otp:otpFrom(verified)},'').ok,true);assert.equal(register(verified).code,'REGISTRATION_ALREADY_VERIFIED');
+ const noPending=backend();noPending.ctx.setupMaster();assert.equal(noPending.call('resendOrganizationOtp',{email:'owner@example.test'},'').code,'REGISTRATION_NOT_ELIGIBLE');
+ const schema=backend();schema.ctx.setupMaster();schema.masterSheets.RegistrationRecords[0][0]='wrong';assert.equal(register(schema).code,'REGISTRY_SCHEMA_MISMATCH');
+ const unknown=backend();unknown.ctx.registerOrganization_=()=>{throw Error('unexpected internal failure');};assert.equal(register(unknown).code,'UNKNOWN');
 });
 
 test('a later registration attempt resends an OTP for the same unfinished registration',()=>{
@@ -93,15 +112,15 @@ test('a later registration attempt resends an OTP for the same unfinished regist
 
 test('registration reports the resend limit instead of pretending to send another code',()=>{
  const b=backend();b.ctx.setupMaster();register(b);const headers=b.masterSheets.RegistrationRecords[0],record=b.masterSheets.RegistrationRecords[1];record[headers.indexOf('otpSentAt')]=new Date(Date.now()-61_000).toISOString();record[headers.indexOf('resendCount')]=5;
- const retry=register(b);assert.equal(retry.ok,true);assert.equal(retry.data.sent,false);assert.equal(retry.data.code,'OTP_RESEND_LIMIT');assert.equal(b.emails.length,1);
+ const retry=register(b);assert.equal(retry.ok,false);assert.equal(retry.code,'OTP_RESEND_LIMIT');assert.equal(b.emails.length,1);
 });
 
 test('logo server validation accepts supported signatures, rejects spoofed SVG, and bounds requests',()=>{
  const b=backend();b.ctx.setupMaster();
  const png=Buffer.from([137,80,78,71,13,10,26,10]).toString('base64');
  assert.equal(register(b,{logo:'data:image/png;base64,'+png}).ok,true);
- const spoofed=register(b,{adminEmail:'other@example.test',logo:'data:image/png;base64,'+Buffer.from('<svg>').toString('base64')});assert.match(spoofed.error,/does not match/);
- const oversized=register(b,{adminEmail:'big@example.test',logo:'data:image/webp;base64,'+'A'.repeat(29000)});assert.match(oversized.error,/32 KB|too large/i);
+ const spoofed=register(b,{adminEmail:'other@example.test',logo:'data:image/png;base64,'+Buffer.from('<svg>').toString('base64')});assert.equal(spoofed.code,'INVALID_REGISTRATION');assert.match(spoofed.error,/check the registration details/i);
+ const oversized=register(b,{adminEmail:'big@example.test',logo:'data:image/webp;base64,'+'A'.repeat(29000)});assert.equal(oversized.code,'INVALID_REGISTRATION');assert.match(oversized.error,/check the registration details/i);
 });
 
 test('platform and tenant sessions are isolated and platform responses expose no tenant rows',()=>{
