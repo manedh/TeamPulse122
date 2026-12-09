@@ -190,24 +190,22 @@ function api(req){
   if(!organization&&req.action==='login')unknownLogin_(payload);
   require_(organization,'Organization context is missing.');
   return withOrganizationContext_(organization,()=>apiScoped_(req));
- }catch(error){if(req&&['registerOrganization','resendOrganizationOtp'].includes(req.action)){const failure=registrationError_(error,'UNKNOWN');logRegistrationFailure_(failure.code,failure);return {ok:false,code:failure.code,error:failure.message};}if(req&&req.action==='approveOrganization'){if(error&&error.code==='UNAUTHENTICATED')return {ok:false,code:error.code,error:error.message};const failure=provisioningError_(error,'UNKNOWN');logProvisioningFailure_(failure.code,failure);return {ok:false,code:failure.code,error:failure.message};}console.error('TeamPulse API request failed.');return {ok:false,code:error.code,error:error.message||'Unable to complete request.'};}
+ }catch(error){if(req&&['registerOrganization','resendOrganizationOtp'].includes(req.action)){const failure=registrationError_(error,'UNKNOWN');logRegistrationFailure_(failure.code,failure);return {ok:false,code:failure.code,error:failure.message};}if(req&&req.action==='approveOrganization'){if(error&&error.code==='UNAUTHENTICATED')return {ok:false,code:error.code,error:error.message};const failure=provisioningError_(error,'UNKNOWN');logProvisioningFailure_(failure.code,failure);return {ok:false,code:failure.code,error:failure.message};}if(req&&['listInvitations','inviteEmployee','resendInvitation','cancelInvitation','getInvitation','acceptInvitation'].includes(req.action)){const failure=invitationFailure_(error);logInvitationFailure_(failure);return {ok:false,code:failure.code,error:failure.message};}console.error('TeamPulse API request failed.');return {ok:false,code:error.code,error:error.message||'Unable to complete request.'};}
  finally{requestBook_=null;requestRows_=null;notificationActor_=null;requestOrganization_=null;requestProvisioning_=false;if(lock&&lock.hasLock())lock.releaseLock();}
 }
 // API actions acquire a project-wide ScriptLock; requests across all organizations are serialized.
+function invitationApiResult_(callback){try{return {ok:true,data:callback()};}catch(error){const failure=invitationFailure_(error);logInvitationFailure_(failure);return {ok:false,code:failure.code,error:failure.message};}}
 function apiScoped_(req){requestBook_=null;requestRows_={};notificationActor_=null;const lock=LockService.getScriptLock();try{require_(req&&typeof req.action==='string','Invalid request.');if(!['bootstrap','accessHistory','attendanceSnapshot'].includes(req.action))lock.waitLock(30000);const p=req.payload||{};
  if(req.action==='checkAccount'){const email=email_(p.email);limitAuth_('checkAccount',email);return {ok:true,data:{continue:true}};}
  if(req.action==='requestPasswordReset')return {ok:true,data:requestPasswordReset_(p)};
  if(req.action==='verifyPasswordReset')return {ok:true,data:verifyPasswordReset_(p)};
  if(req.action==='resetPassword')return {ok:true,data:resetPassword_(p)};
- if(req.action==='getInvitation')return {ok:true,data:getInvitation_(p)};
- if(req.action==='acceptInvitation')return {ok:true,data:acceptInvitation_(p)};
+ if(req.action==='getInvitation')return invitationApiResult_(()=>getInvitation_(p));
+ if(req.action==='acceptInvitation')return invitationApiResult_(()=>acceptInvitation_(p));
  if(['register','login'].includes(req.action))return {ok:true,data:authentication_(req.action,p)};
  if(req.action==='sessionActivity'){touchSession_(req.token);return {ok:true,data:{}};}
+ if(['listInvitations','inviteEmployee','resendInvitation','cancelInvitation'].includes(req.action))return invitationApiResult_(()=>{const invitationUser=currentUser_(req.token);notificationActor_=invitationUser.id;if(req.action==='listInvitations')return listInvitations_(invitationUser);if(req.action==='inviteEmployee')return inviteEmployee_(invitationUser,p);if(req.action==='resendInvitation')return resendInvitation_(invitationUser,p);return cancelInvitation_(invitationUser,p);});
  const u=currentUser_(req.token);notificationActor_=u.id;
- if(req.action==='listInvitations')return {ok:true,data:listInvitations_(u)};
- if(req.action==='inviteEmployee')return {ok:true,data:inviteEmployee_(u,p)};
- if(req.action==='resendInvitation')return {ok:true,data:resendInvitation_(u,p)};
- if(req.action==='cancelInvitation')return {ok:true,data:cancelInvitation_(u,p)};
  if(['notificationSnapshot','notificationRead','notificationDismiss','notificationOpen'].includes(req.action))return {ok:true,data:notificationsAction_(u,req.action,p)};
  if(['reportSnapshot','saveDailyReport','commentDailyReport','dailyReportHistory','rebuildReportSheet'].includes(req.action))return {ok:true,data:dailyReportsAction_(u,req.action,p)};
  if(req.action==='leaveReport')return {ok:true,data:leaveReport_(u)};

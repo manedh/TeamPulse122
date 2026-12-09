@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
+import {readFile} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {backend} from './helpers/backend.mjs';
 
 const employee={employeeName:'Invited Teammate',email:'invitee@example.test',department:'Software Developer',designation:'Engineer',role:'Employee'};
@@ -103,8 +106,10 @@ test('invitation email uses the company template and contains no password',()=>{
  assert.match(message.htmlBody,/expires in 7 days/i);
  assert.match(message.body,/ignore this email if it was not meant for you/i);
  assert.match(message.htmlBody,/background:#fdf2f8/);
+ assert.equal(message.name,'TeamPulse');
  assert.ok(expires>=before+7*86400000-1000&&expires<=before+7*86400000+1000);
  assert.equal(message.body.includes(password),false);
+ assert.doesNotMatch(message.body+' '+message.htmlBody,/\b(?:OTP|verification code|password)\b/i);
  assert.equal(JSON.stringify(b.sheets.audit).includes(emailedToken(message)),false);
 });
 
@@ -136,14 +141,18 @@ test('pending email uniqueness and per-user/per-email rate limits are enforced',
  assert.equal(Object.keys(b.properties).some(key=>key==='INVITATION_RATE_GLOBAL'),false);
 });
 
-test('email quota or transport failure is visible and the invitation remains resendable',()=>{
- for(const failure of ['quota','transport']){
+test('email quota and transport failures return safe codes, log safely, and remain resendable',()=>{
+ for(const failure of ['quota','permission','recipient','transport']){
   const {b,mail}=setup();
   if(failure==='quota')b.ctx.MailApp.getRemainingDailyQuota=()=>0;
-  else b.ctx.MailApp.sendEmail=()=>{throw Error('mail transport unavailable');};
+  else b.ctx.MailApp.sendEmail=()=>{throw Error(failure==='permission'?'You do not have permission to send mail.':failure==='recipient'?'Invalid recipient address invitee@example.test':'mail transport unavailable token='+('a'.repeat(96)));};
+  let generatedToken='';const originalToken=b.ctx.invitationToken_;b.ctx.invitationToken_=()=>{generatedToken=originalToken();return generatedToken;};
   const result=invite(b);
   assert.equal(result.ok,false);
   assert.match(result.error,/email/i);
+  assert.equal(result.code,failure==='quota'?'INVITATION_QUOTA':failure==='permission'?'INVITATION_MAIL_PERMISSION':failure==='recipient'?'INVITATION_RECIPIENT_INVALID':'INVITATION_EMAIL_FAILED');
+  assert.match(b.consoleErrors.join('\n'),new RegExp('code='+result.code+' exception=Error message='));
+  const logs=b.consoleErrors.join('\n');for(const secret of [employee.email,generatedToken,value(b,b.sheets.invitations[1],'id')])assert.equal(logs.includes(secret),false,`invitation log must not include ${secret}`);
   assert.equal(b.sheets.invitations.length,2);
   assert.equal(value(b,b.sheets.invitations[1],'status'),'Invited');
   assert.equal(value(b,b.sheets.invitations[1],'tokenHash').length,64);
@@ -152,6 +161,18 @@ test('email quota or transport failure is visible and the invitation remains res
   assert.equal(b.call('resendInvitation',{id:value(b,b.sheets.invitations[1],'id')}).ok,true);
   assert.equal(mail.length,1);
  }
+});
+
+test('invitation storage failure returns a safe Reference code and sends no mail',()=>{
+ const {b,mail}=setup(),append=b.ctx.appendRaw_;b.ctx.appendRaw_=(collection,value)=>{if(collection==='invitations')throw Error('write failed for owner@example.test invitation-123456789012345678901234');return append(collection,value);};
+ const result=invite(b);assert.equal(result.ok,false);assert.equal(result.code,'INVITATION_STORAGE_FAILED');assert.match(result.error,/could not be saved or updated/i);assert.equal(mail.length,0);
+ const logs=b.consoleErrors.join('\n');assert.match(logs,/code=INVITATION_STORAGE_FAILED exception=Error message=/);assert.equal(logs.includes('owner@example.test'),false);assert.equal(logs.includes('invitation-123456789012345678901234'),false);
+});
+
+test('admin invitation and acceptance errors render their Reference code',async()=>{
+ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+ const [employees,accept]=await Promise.all([readFile(path.join(root,'src/pages/Employees.jsx'),'utf8'),readFile(path.join(root,'src/pages/AcceptInvitation.jsx'),'utf8')]);
+ assert.match(employees,/Reference: \{code\}/);assert.match(accept,/Reference: \{code\}/);
 });
 
 test('accepting creates an active employee who can log in and punch in and out',()=>{

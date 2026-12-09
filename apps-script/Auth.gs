@@ -51,7 +51,12 @@ function setInitialPassword_(u,p){
 
 const invitationInvalidMessage_='This invitation link is invalid or expired. Request a new invitation.';
 const invitationDaysValid_=7;
+const INVITATION_FAILURE_MESSAGES_={INVITATION_QUOTA:'The daily email sending limit has been reached. Try again after it resets.',INVITATION_MAIL_PERMISSION:'TeamPulse is not authorized to send invitation email. Contact your administrator.',INVITATION_RECIPIENT_INVALID:'The invitation email address could not be accepted. Check the address and try again.',INVITATION_EMAIL_FAILED:'The invitation was saved, but the email could not be sent. You can resend it later.',INVITATION_URL_UNAVAILABLE:'Invitation links are unavailable. Contact your administrator.',INVITATION_STORAGE_FAILED:'The invitation could not be saved or updated. Please retry.',INVITATION_RATE_LIMITED:'Too many invitation requests. Please wait before trying again.',INVITATION_NOT_ALLOWED:'Your account is not allowed to perform this invitation action.',INVITATION_ALREADY_PENDING:'An invitation is already pending for this employee.',INVITATION_ACCOUNT_EXISTS:'This email address cannot be invited.',INVITATION_REQUEST_INVALID:'The invitation request is invalid. Check the details and try again.',INVITATION_PASSWORD_INVALID:'The password does not meet the requirements or the passwords do not match.',INVITATION_BUSY:'The invitation service is busy. Please retry shortly.',INVALID_INVITATION:invitationInvalidMessage_,UNAUTHENTICATED:'Your session has expired. Please log in again.',INVITATION_ACTION_FAILED:'The invitation action could not be completed. Please retry or contact your administrator.'};
 function invitationCompanyName_(){return 'Sawai Associates';}
+function invitationFailure_(error){const detail=String(error&&error.message||error||'').toLowerCase();let code=error&&Object.prototype.hasOwnProperty.call(INVITATION_FAILURE_MESSAGES_,error.code)?error.code:'';if(!code){if(/daily email quota|email quota|mail quota/.test(detail))code='INVITATION_QUOTA';else if(/invalid.*(email|recipient|address)|(email|recipient|address).*invalid/.test(detail)||/enter a valid email address/.test(detail))code='INVITATION_RECIPIENT_INVALID';else if(/invitation links are unavailable|service url/.test(detail))code='INVITATION_URL_UNAVAILABLE';else if(/too many invitation requests/.test(detail))code='INVITATION_RATE_LIMITED';else if(/only admin|only hr|not allowed/.test(detail))code='INVITATION_NOT_ALLOWED';else if(/already pending/.test(detail))code='INVITATION_ALREADY_PENDING';else if(/email address cannot be invited/.test(detail))code='INVITATION_ACCOUNT_EXISTS';else if(/invalid invitation request|invalid request/.test(detail))code='INVITATION_REQUEST_INVALID';else if(/password|passwords do not match/.test(detail))code='INVITATION_PASSWORD_INVALID';else if(/lock|timed out|timeout/.test(detail))code='INVITATION_BUSY';else if(/invalid or expired/.test(detail))code='INVALID_INVITATION';else if(error&&error.code==='UNAUTHENTICATED')code='UNAUTHENTICATED';else code='INVITATION_ACTION_FAILED';}const failure=Error(INVITATION_FAILURE_MESSAGES_[code]);failure.code=code;failure.originalError=error;return failure;}
+function invitationMailFailure_(error){const detail=String(error&&error.message||error||'').toLowerCase();let code;if(/quota|too many times|service invoked/.test(detail))code='INVITATION_QUOTA';else if(/permission|authorization|not authorized|insufficient scope|access denied/.test(detail))code='INVITATION_MAIL_PERMISSION';else if(/invalid.*(email|recipient|address)|(email|recipient|address).*invalid/.test(detail))code='INVITATION_RECIPIENT_INVALID';else code='INVITATION_EMAIL_FAILED';const failure=Error(INVITATION_FAILURE_MESSAGES_[code]);failure.code=code;failure.originalError=error;return failure;}
+function invitationStorageWrite_(callback){try{return callback();}catch(error){const failure=Error(INVITATION_FAILURE_MESSAGES_.INVITATION_STORAGE_FAILED);failure.code='INVITATION_STORAGE_FAILED';failure.originalError=error;throw failure;}}
+function logInvitationFailure_(error){let source=error,depth=0;while(source&&source.originalError&&depth++<5)source=source.originalError;const code=String(error&&error.code||'INVITATION_ACTION_FAILED'),name=String(source&&source.name||'Error').replace(/[^A-Za-z0-9_.-]/g,'_').slice(0,80),message=safeRegistrationExceptionMessage_(source&&source.message||source);console.error('Invitation failure code='+code+' exception='+name+' message='+message);}
 function invitationToken_(){
  const token=[Utilities.getUuid(),Utilities.getUuid(),Utilities.getUuid()].join('').replace(/-/g,'').toLowerCase();
  require_(/^[a-f0-9]{96}$/.test(token),'Unable to create a secure invitation. Please try again.');
@@ -139,16 +144,16 @@ function invitationEmailHtml_(invitation,inviter,companyName,url){
 }
 function sendInvitationEmail_(invitation,token,user){
  try{
-  require_(MailApp.getRemainingDailyQuota()>0,'Daily email quota is exhausted.');
-  const serviceUrl=ScriptApp.getService().getUrl();
-  require_(typeof serviceUrl==='string'&&/^https:\/\//i.test(serviceUrl),'Invitation links are unavailable. Contact your administrator.');
+  if(typeof MailApp.getRemainingDailyQuota==='function'&&MailApp.getRemainingDailyQuota()<1){const quota=Error('Daily email quota is exhausted.');quota.code='INVITATION_QUOTA';throw quota;}
+  let serviceUrl;try{serviceUrl=ScriptApp.getService().getUrl();}catch(error){const unavailable=Error('Invitation links are unavailable.');unavailable.code='INVITATION_URL_UNAVAILABLE';unavailable.originalError=error;throw unavailable;}
+  if(!(typeof serviceUrl==='string'&&/^https:\/\//i.test(serviceUrl))){const unavailable=Error('Invitation links are unavailable.');unavailable.code='INVITATION_URL_UNAVAILABLE';throw unavailable;}
   const separator=serviceUrl.includes('?')?'&':'?',url=serviceUrl+separator+'page=accept-invitation#'+token;
   const inviter=rows_('employees').find(employee=>employee.id===user.id),companyName=invitationCompanyName_();
   const body='Hello '+invitation.employeeName+',\n\n'+(inviter?inviter.name:'Your TeamPulse administrator')+' invited you to join '+companyName+' on TeamPulse.\n\nAccept invitation and join TeamPulse: '+url+'\n\nThis invitation expires in 7 days. Ignore this email if it was not meant for you.';
-  MailApp.sendEmail({to:invitation.email,subject:'Invitation to join TeamPulse - '+companyName,body,htmlBody:invitationEmailHtml_(invitation,inviter?inviter.name:'Your TeamPulse administrator',companyName,url),name:'TeamPulse | '+companyName});
+  MailApp.sendEmail({to:invitation.email,subject:'Invitation to join TeamPulse - '+companyName,body,htmlBody:invitationEmailHtml_(invitation,inviter?inviter.name:'Your TeamPulse administrator',companyName,url),name:'TeamPulse'});
  }catch(error){
-  audit_(user.id,'invitationEmailFailed',invitation.id);
-  throw Error('The invitation was saved, but the email could not be sent. It remains available to resend.');
+  try{audit_(user.id,'invitationEmailFailed',invitation.id);}catch(auditError){}
+  const failure=error&&['INVITATION_QUOTA','INVITATION_URL_UNAVAILABLE'].includes(error.code)?invitationFailure_(error):invitationMailFailure_(error);throw failure;
  }
 }
 function inviteEmployee_(user,p){
@@ -168,7 +173,7 @@ function inviteEmployee_(user,p){
  const now=new Date(),created=now.toISOString(),invitation={id:Utilities.getUuid(),employeeName:p.employeeName.trim(),email,department:p.department.trim(),designation:p.designation.trim(),role:p.role,tokenHash:'',expires:new Date(now.getTime()+invitationDaysValid_*86400000).toISOString(),status:'Invited',invitedBy:user.id,created,acceptedAt:'',organizationId:''};
  const token=invitationToken_();
  invitation.tokenHash=digest_(token);
- appendRaw_('invitations',invitation);audit_(user.id,'inviteEmployee',invitation.id);
+ invitationStorageWrite_(()=>{appendRaw_('invitations',invitation);audit_(user.id,'inviteEmployee',invitation.id);});
  sendInvitationEmail_(invitation,token,user);
  return {invitation:publicInvitation_(invitation)};
 }
@@ -188,7 +193,7 @@ function resendInvitation_(user,p){
  require_(['Invited','Expired'].includes(invitation.status),'Only pending or expired invitations can be resent.');
  const now=new Date(),token=invitationToken_();
  invitation.status='Invited';invitation.tokenHash=digest_(token);invitation.expires=new Date(now.getTime()+invitationDaysValid_*86400000).toISOString();
- updateRaw_('invitations',invitation);audit_(user.id,'resendInvitation',invitation.id);
+ invitationStorageWrite_(()=>{updateRaw_('invitations',invitation);audit_(user.id,'resendInvitation',invitation.id);});
  sendInvitationEmail_(invitation,token,user);
  return {invitation:publicInvitation_(invitation)};
 }
@@ -196,7 +201,7 @@ function cancelInvitation_(user,p){
  let invitation=invitationForManager_(user,p,'cancel');
  invitation=expireInvitation_(invitation,Date.now());
  require_(invitation.status==='Invited','Only pending invitations can be cancelled.');
- invitation.status='Cancelled';invitation.tokenHash='';updateRaw_('invitations',invitation);audit_(user.id,'cancelInvitation',invitation.id);
+ invitation.status='Cancelled';invitation.tokenHash='';invitationStorageWrite_(()=>{updateRaw_('invitations',invitation);audit_(user.id,'cancelInvitation',invitation.id);});
  return {invitation:publicInvitation_(invitation)};
 }
 function getInvitation_(p){
@@ -225,13 +230,8 @@ function acceptInvitation_(p){
  require_(['Employee','Team Leader','HR','Admin'].includes(current.role),invitationInvalidMessage_);
  password_(p.newPassword);
  require_(p.newPassword===p.confirmPassword,'Passwords do not match.');
- const created=new Date(now).toISOString(),employee={id:Utilities.getUuid(),name:current.employeeName,email,role:current.role,department:current.department,designation:current.designation,status:'Active',created,joiningDate:Utilities.formatDate(new Date(now),'Asia/Kolkata','yyyy-MM-dd'),phone:'',photo:'',employeeCode:'',reportingManagerId:''};ensureOrganizationUser_(email,requestOrganization_.id);
- const passwordHash=hashPassword_(p.newPassword),sessionToken=invitationToken_();
- append_('employees',employee);
- append_('credentials',{id:Utilities.getUuid(),employeeId:employee.id,email,passwordHash,failedAttempts:0,lockedUntil:'',created,lastLogin:''});
- const sessionHash=digest_(sessionToken),sessionExpires=new Date(now+SESSION_IDLE_TIMEOUT_MS).toISOString();append_('sessions',{id:Utilities.getUuid(),employeeId:employee.id,tokenHash:sessionHash,expires:sessionExpires,revoked:'',created});indexTenantSession_(sessionHash,requestOrganization_.id,sessionExpires,'session');
- current.status='Accepted';current.acceptedAt=created;current.tokenHash='';updateRaw_('invitations',current);
- audit_(employee.id,'acceptInvitation',current.id);
+ const created=new Date(now).toISOString(),employee={id:Utilities.getUuid(),name:current.employeeName,email,role:current.role,department:current.department,designation:current.designation,status:'Active',created,joiningDate:Utilities.formatDate(new Date(now),'Asia/Kolkata','yyyy-MM-dd'),phone:'',photo:'',employeeCode:'',reportingManagerId:''};
+ let passwordHash,sessionToken;invitationStorageWrite_(()=>{ensureOrganizationUser_(email,requestOrganization_.id);passwordHash=hashPassword_(p.newPassword);sessionToken=invitationToken_();append_('employees',employee);append_('credentials',{id:Utilities.getUuid(),employeeId:employee.id,email,passwordHash,failedAttempts:0,lockedUntil:'',created,lastLogin:''});const sessionHash=digest_(sessionToken),sessionExpires=new Date(now+SESSION_IDLE_TIMEOUT_MS).toISOString();append_('sessions',{id:Utilities.getUuid(),employeeId:employee.id,tokenHash:sessionHash,expires:sessionExpires,revoked:'',created});indexTenantSession_(sessionHash,requestOrganization_.id,sessionExpires,'session');current.status='Accepted';current.acceptedAt=created;current.tokenHash='';updateRaw_('invitations',current);audit_(employee.id,'acceptInvitation',current.id);});
  return {token:sessionToken,user:publicUser_(employee),db:state_(employee)};
 }
 

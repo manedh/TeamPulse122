@@ -11,7 +11,7 @@ import SearchBox from '../components/SearchBox.jsx';
 export default function Employees({admin,invitationsEnabled=false,demoMode=false,db,me,role,search,setSearch,filtered,initials,badge,mutate,busy,onEdit}){
  const {t}=usePreferences();
  const [showDeleted,setShowDeleted]=useState(false),[showInvite,setShowInvite]=useState(false);
- const [invitations,setInvitations]=useState([]),[invitationBusy,setInvitationBusy]=useState(false),[invitationError,setInvitationError]=useState('');
+ const [invitations,setInvitations]=useState([]),[invitationBusy,setInvitationBusy]=useState(false),[invitationError,setInvitationError]=useState(''),[invitationReference,setInvitationReference]=useState('');
  const canManageInvitations=admin&&(invitationsEnabled||demoMode);
  const deleted=db.employees.filter(e=>e.status==='Deleted');
  const summaries=db.teamPresence||[];
@@ -22,21 +22,21 @@ export default function Employees({admin,invitationsEnabled=false,demoMode=false
 
  async function refreshInvitations(){
   try{const result=await request('listInvitations');setInvitations(result.invitations||[]);}
-  catch(error){setInvitationError(error.message);}
+  catch(error){setInvitationError(error.message);setInvitationReference(error.code||'');}
  }
  useEffect(()=>{if(canManageInvitations)refreshInvitations();},[canManageInvitations]);
 
  async function submitInvitation(event){
   event.preventDefault();if(invitationBusy)return;
-  const record=Object.fromEntries(new FormData(event.currentTarget));setInvitationBusy(true);setInvitationError('');
+  const record=Object.fromEntries(new FormData(event.currentTarget));setInvitationBusy(true);setInvitationError('');setInvitationReference('');
   try{await request('inviteEmployee',record);setShowInvite(false);}
-  catch(error){setInvitationError(error.message);}
+  catch(error){setInvitationError(error.message);setInvitationReference(error.code||'');}
   finally{await refreshInvitations();setInvitationBusy(false);}
  }
  async function invitationAction(action,id){
-  if(invitationBusy)return;setInvitationBusy(true);setInvitationError('');
+  if(invitationBusy)return;setInvitationBusy(true);setInvitationError('');setInvitationReference('');
   try{await request(action,{id});}
-  catch(error){setInvitationError(error.message);}
+  catch(error){setInvitationError(error.message);setInvitationReference(error.code||'');}
   finally{await refreshInvitations();setInvitationBusy(false);}
  }
 
@@ -50,14 +50,14 @@ export default function Employees({admin,invitationsEnabled=false,demoMode=false
      {admin&&deleted.length>0&&<label className="taskcheck"><input type="checkbox" checked={showDeleted} onChange={event=>setShowDeleted(event.target.checked)}/>{t('Show previously deleted accounts ({count})',{count:deleted.length})}</label>}
     </div>
     <div className="actions">
-     {canManageInvitations&&<button type="button" className="primary" disabled={busy||invitationBusy} onClick={()=>{setInvitationError('');setShowInvite(true);}}>{t('Invite employee')}</button>}
+     {canManageInvitations&&<button type="button" className="primary" disabled={busy||invitationBusy} onClick={()=>{setInvitationError('');setInvitationReference('');setShowInvite(true);}}>{t('Invite employee')}</button>}
      <SearchBox value={search} set={setSearch}/>
     </div>
    </div>
    {directoryUnavailable&&<p className="error" role="status">{t('Your department directory is unavailable. Ask your administrator to update the app.')}</p>}
    {canManageInvitations&&<section aria-label={t('Invitations')}>
     <div className="panelhead"><div><h3>{t('Invitations')}</h3><p className="muted">{t(demoMode?'Demo only: invitations are simulated locally. No email will be sent.':'Manage email invitations to join your workspace.')}</p></div></div>
-    {invitationError&&<p className="error" role="alert">{t(invitationError)}</p>}
+    {invitationError&&<p className="error" role="alert">{t(invitationError)}{invitationReference&&<><br/>{t('Reference: {code}',{code:invitationReference})}</>}</p>}
     {invitations.length>0?<div className="tablewrap"><table><thead><tr><th>{t('Employee')}</th><th>{t('Email')}</th><th>{t('Role')}</th><th>{t('Status')}</th><th>{t('Invited by')}</th><th>{t('Actions')}</th></tr></thead><tbody>
      {invitations.map(invitation=><tr key={invitation.id}>
       <td><strong>{invitation.employeeName}</strong></td><td>{invitation.email}</td><td>{t(invitation.role)}</td><td>{badge(invitation.status)}</td><td>{invitation.invitedByName}</td>
@@ -78,7 +78,7 @@ export default function Employees({admin,invitationsEnabled=false,demoMode=false
    <section className="modal" role="dialog" aria-modal="true" aria-labelledby="invitation-dialog-title">
     <div className="panelhead"><h3 id="invitation-dialog-title">{t('Invite employee')}</h3><button type="button" aria-label={t('Close dialog')} disabled={invitationBusy} onClick={()=>setShowInvite(false)}><X size={18}/></button></div>
     <form onSubmit={submitInvitation}>
-     {invitationError&&<p className="error" role="alert">{t(invitationError)}</p>}
+     {invitationError&&<p className="error" role="alert">{t(invitationError)}{invitationReference&&<><br/>{t('Reference: {code}',{code:invitationReference})}</>}</p>}
      <label>{t('Full name')}<input name="employeeName" required minLength="2" maxLength="150" autoComplete="name"/></label>
      <label>{t('Email')}<input name="email" type="email" required maxLength="254" autoComplete="email"/></label>
      <label>{t('Department')}<select name="department" required defaultValue=""><option value="" disabled>{t('Select department')}</option>{departments.map(department=><option key={department} value={department}>{t(department)}</option>)}</select></label>
