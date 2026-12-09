@@ -52,6 +52,8 @@ function setupForCurrentOrganization_(provisioningAdmin,lockAlreadyHeld,deferPro
  if(!provisioningAdmin&&(!book.getSheetByName('credentials')||!rows_('credentials').some(c=>c.email===email)))password_(props.getProperty('ADMIN_INITIAL_PASSWORD'));
  Object.keys(SCHEMA).forEach(k=>{let sheet=book.getSheetByName(k);if(!sheet){sheet=book.insertSheet(k);sheet.appendRow(SCHEMA[k]);sheet.setFrozenRows(1);}else if(provisioningAdmin){const headers=sheet.getDataRange().getValues()[0]||[];require_(JSON.stringify(headers.slice(0,SCHEMA[k].length))===JSON.stringify(SCHEMA[k]),'Provisioned spreadsheet has incompatible '+k+' headers.');}});
  if(provisioningAdmin){
+  const logo=provisioningAdmin&&provisioningAdmin.logoMime&&provisioningAdmin.logoBase64?`data:${provisioningAdmin.logoMime};base64,${provisioningAdmin.logoBase64}`:'';
+  saveSheetSetting_('organizationBranding',JSON.stringify({name:String(provisioningAdmin&&provisioningAdmin.companyName||'').trim(),logo}), 'provisioning');
   if(deferProvisioningAdmin)return;
   const profiles=rows_('employees').filter(row=>String(row.email).toLowerCase()===email),credentials=rows_('credentials').filter(row=>String(row.email).toLowerCase()===email);
   require_(profiles.length<=1&&credentials.length<=1,'Registration Admin account is duplicated.');
@@ -238,7 +240,7 @@ function apiScoped_(req){requestBook_=null;requestRows_={};notificationActor_=nu
  if(req.action==='saveLeavePolicy')return {ok:true,data:saveLeavePolicy_(u,p)};
  if(req.action==='assignDepartments')return {ok:true,data:assignDepartments_(u,p)};
  if(['updateRecord','deleteRecord','createAttendance'].includes(req.action))return {ok:true,data:mutateRecord_(u,req.action,p)};
- const admin=['Admin','HR'].includes(u.role);const lead=admin||u.role==='Team Leader';if(req.action==='bootstrap')return {ok:true,data:{db:state_(u),user:u,attendanceLocationVersion:1}};let target='';if(req.action==='employeeAccess'){
+ const admin=['Admin','HR'].includes(u.role);const lead=admin||u.role==='Team Leader';if(req.action==='bootstrap')return {ok:true,data:{db:state_(u),user:u,branding:tenantBranding_(),attendanceLocationVersion:1}};let target='';if(req.action==='employeeAccess'){
  require_(admin);const e=rows_('employees').find(x=>x.id===p.id);require_(e&&e.status!=='Deleted','Employee not found.');require_(e.id!==u.id,'Ask another administrator to change your own role or access.');
  require_(['Active','Pending','Inactive'].includes(p.status)&&['Admin','HR','Team Leader','Employee'].includes(p.role),'Invalid access settings.');
  require_(u.role==='Admin'||(!['Admin','HR'].includes(e.role)&&!['Admin','HR'].includes(p.role)),'Only Admin can change privileged access.');
@@ -411,6 +413,7 @@ function saveSheetSetting_(id,value,updatedBy){
  const record={id,value,updated:new Date().toISOString(),updatedBy};if(rows_('settings').some(row=>row.id===id))update_('settings',record);else append_('settings',record);
 }
 function leavePolicy_(){const stored=spreadsheet_().getSheetByName('settings')?rows_('settings').find(row=>row.id==='leavePolicy'):null;const raw=stored?stored.value:PropertiesService.getScriptProperties().getProperty('LEAVE_POLICY');if(!raw)return {...defaultLeavePolicy};let policy;try{policy=JSON.parse(raw);}catch{throw Error('Invalid leave calendar configuration.');}return policy;}
+function tenantBranding_(){const stored=spreadsheet_().getSheetByName('settings')?rows_('settings').find(row=>row.id==='organizationBranding'):null;let branding={};try{branding=stored?JSON.parse(stored.value||'{}'):{};}catch(_){branding={};}const trustedName=String(branding.name||'').trim(),organizationName=trustedName||masterRows_('Organizations').find(row=>row.organizationId===requestOrganization_.id)?.name||'TeamPulse',name=String(organizationName).trim().slice(0,120),logo=String(branding.logo||'');return {name:name||'TeamPulse',logo:logo.length<=12064&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(logo)?logo:''};}
 function saveLeavePolicy_(u,p){
  require_(['Admin','HR'].includes(u.role),'Only Admin and HR can configure leave policy.');const policy=p.policy;require_(policy&&Object.keys(policy).every(k=>['workingDays','holidays','approverId'].includes(k)),'Invalid leave policy.');
  require_(Array.isArray(policy.workingDays)&&policy.workingDays.length>0&&policy.workingDays.length<=7&&policy.workingDays.every(day=>Number.isInteger(day)&&day>=0&&day<=6)&&new Set(policy.workingDays).size===policy.workingDays.length,'Choose valid working days.');

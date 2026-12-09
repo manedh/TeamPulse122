@@ -1,0 +1,12 @@
+.workspaceicon .workspace-initials{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#e6007e;color:#fff;font-size:10px;font-weight:700}
+.header-organization{display:flex;align-items:center;gap:8px;min-width:0;max-width:210px;color:#34415c;font-size:11px}
+.header-organization img,.header-organization>span{width:30px;height:30px;flex:0 0 30px;object-fit:contain;border-radius:50%;background:#f7e8f1}
+.header-organization>span{display:grid;place-items:center;color:#a51d6c;font-size:9px;font-weight:700}
+.header-organization strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.invitation-brand-logo{display:inline-grid;place-items:center;width:40px;height:40px;margin-right:9px;border-radius:50%;background:#f7e8f1;color:#a51d6c;font-size:11px;font-weight:700;vertical-align:middle;overflow:hidden}
+.invitation-brand-logo img{width:100%;height:100%;object-fit:contain;background:white}
+.authrecovery-brand{display:flex;align-items:center;margin-bottom:20px}
+.authrecovery-brand .invitation-brand-logo{flex:0 0 40px}
+.authrecovery-brand strong{font:700 18px Manrope,sans-serif;color:#172440}
+@media(max-width:800px){.header-organization{max-width:120px}}
+@media(max-width:480px){.header-organization{max-width:78px}.header-organization img,.header-organization>span{width:26px;height:26px;flex-basis:26px}.header-organization strong{font-size:9px}}

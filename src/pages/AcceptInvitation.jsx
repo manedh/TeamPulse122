@@ -47,9 +47,9 @@ export default function AcceptInvitation(){
  }
  const bytes=new TextEncoder().encode(password).length;
  return <div className="recoverypage"><section className="authbox">
-  <div className="authrecovery-brand"><span className="neutral-brandmark">T</span><strong>TeamPulse</strong></div>
+  <div className="authrecovery-brand"><span className="invitation-brand-logo">{invitation?.logo?<img src={invitation.logo} alt={t('{name} logo',{name:invitation.companyName})}/>:<span aria-hidden="true">{String(invitation?.companyName||'TeamPulse').trim().split(/\s+/).map(part=>part[0]).slice(0,2).join('').toUpperCase()}</span>}</span><strong>{invitation?.companyName||'TeamPulse'}</strong></div>
   <div className="eyebrow">{t('TEAMPULSE INVITATION')}</div><h2>{t('Accept your invitation')}</h2>
-  {invitation&&<><p>{t('Join {companyName} on TeamPulse.',{companyName:invitation.companyName})}</p><div className="selectedemail"><span>{invitation.employeeName} · {invitation.email}</span></div><form onSubmit={accept}>
+  {invitation&&<><p>{t('Join {companyName} on TeamPulse.',{companyName:invitation.companyName})}</p><form onSubmit={accept}>
    <label>{t('New password')}<input autoFocus name="newPassword" type="password" autoComplete="new-password" required minLength="12" maxLength="72" value={password} onChange={event=>setPassword(event.target.value)}/></label>
    <label>{t('Confirm password')}<input name="confirmPassword" type="password" autoComplete="new-password" required minLength="12" maxLength="72"/></label>
    <p className="authhint">{t('At least 12 characters and no more than 72 UTF-8 bytes.')} · {bytes}/72 {t('UTF-8 bytes')}</p>

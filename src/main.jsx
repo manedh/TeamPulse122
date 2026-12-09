@@ -12,6 +12,7 @@ import {registerOrganization,verifyOrganizationOtp,resendOrganizationOtp} from '
 import {readPreferences} from './i18n/messages.js';
 import {clearOrganizationSession,getOrganizationSession,openOrganizationWorkspace} from '@organization-api';
 import './styles/index.css';
+import './styles/tenantBranding.css';
 import './styles/organization.css';
 
 try{const saved=readPreferences(localStorage);document.documentElement.lang=saved.language;document.documentElement.dataset.theme=saved.theme;}catch{}
