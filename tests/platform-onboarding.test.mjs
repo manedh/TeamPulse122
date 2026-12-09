@@ -202,12 +202,14 @@ test('retry recovers a spreadsheet created before its registry ID could be saved
  assert.equal(b.masterSheets.OrgUsers.filter(row=>row[0]===admin).length,1);assert.equal(b.tenantSheets[b.masterSheets.Organizations.find(row=>row[0]===id)[10]].credentials.filter(row=>row[2]===admin).length,1);
 });
 
-test('provisioning reports distinct codes for Drive permission, quota, tabs, registry update and lock failures',async()=>{
+test('provisioning classifies Drive authorization narrowly and separates Drive failures',async()=>{
  const setup=async()=>{const b=backend(),token=platform(b),{id}=await registerAndVerify(b);return {b,token,id};};
- for(const [message,code] of [['Drive permission denied.','PROVISION_DRIVE_PERMISSION'],['Service invoked too many times for one day.','PROVISION_QUOTA']]){
+ for(const [message,code] of [['Drive permission denied.','PROVISION_DRIVE_PERMISSION'],['Service invoked too many times for one day.','PROVISION_QUOTA'],['File not found: folder-1','PROVISION_DRIVE_FILE_NOT_FOUND'],['Invalid argument: parents','PROVISION_DRIVE_INVALID_REQUEST'],['Drive.Files.create is not a function','PROVISION_DRIVE_API_MISMATCH'],['Authorization flow completed.','PROVISION_DRIVE_FOLDER_FAILED']]){
   const {b,token,id}=await setup(),create=b.ctx.Drive.Files.create;b.ctx.Drive.Files.create=(resource,...args)=>{if(resource.mimeType==='application/vnd.google-apps.folder')throw Error(message);return create(resource,...args);};
   const result=b.callPlatform('approveOrganization',{id},token);assert.equal(result.ok,false);assert.equal(result.code,code);assert.match(b.consoleErrors.join('\n'),new RegExp('code='+code+' exception=Error message='));
  }
+ const forbidden=await setup(),create=forbidden.b.ctx.Drive.Files.create;forbidden.b.ctx.Drive.Files.create=(resource,...args)=>{if(resource.mimeType==='application/vnd.google-apps.folder'){const error=Error('Request rejected');error.status=403;throw error;}return create(resource,...args);};assert.equal(forbidden.b.callPlatform('approveOrganization',{id:forbidden.id},forbidden.token).code,'PROVISION_DRIVE_PERMISSION');
+ const rateLimited=await setup(),rateCreate=rateLimited.b.ctx.Drive.Files.create;rateLimited.b.ctx.Drive.Files.create=(resource,...args)=>{if(resource.mimeType==='application/vnd.google-apps.folder'){const error=Error('Request rejected');error.status=403;error.reason='userRateLimitExceeded';throw error;}return rateCreate(resource,...args);};assert.equal(rateLimited.b.callPlatform('approveOrganization',{id:rateLimited.id},rateLimited.token).code,'PROVISION_QUOTA');
  const tabs=await setup(),originalSetup=tabs.b.ctx.setupForCurrentOrganization_;tabs.b.ctx.setupForCurrentOrganization_=()=>{throw Error('simulated tab/header setup failure');};
  assert.equal(tabs.b.callPlatform('approveOrganization',{id:tabs.id},tabs.token).code,'PROVISION_TABS_FAILED');tabs.b.ctx.setupForCurrentOrganization_=originalSetup;
  const registry=await setup(),originalStep=registry.b.ctx.provisioningStateStep_.bind(registry.b.ctx);let failedRegistryWrite=false;registry.b.ctx.provisioningStateStep_=(record,step,changes,writer)=>{if(step==='Active'&&!failedRegistryWrite){failedRegistryWrite=true;throw Error('simulated status registry write failure');}return originalStep(record,step,changes,writer);};
