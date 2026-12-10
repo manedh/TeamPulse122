@@ -440,7 +440,7 @@ function saveOrganizationBranding_(user,p){
  require_(p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).every(key=>['name','logo'].includes(key)),'Invalid organization branding request.');
  const name=typeof p.name==='string'?p.name.trim():'';require_(name.length>=2&&name.length<=120,'Enter a company name between 2 and 120 characters.');
  const validated=validateRegistrationLogo_(p.logo||''),logo=validated.mime?'data:'+validated.mime+';base64,'+validated.base64:'';
- saveSheetSetting_('organizationBranding',JSON.stringify({name,logo}),user.id);audit_(user.id,'saveOrganizationBranding','organization');return tenantBranding_();
+ saveSheetSetting_('organizationBranding',JSON.stringify({name,logo}),'organization-branding');audit_('organization-admin','saveOrganizationBranding','organization');return tenantBranding_();
 }
 function saveLeavePolicy_(u,p){
  require_(['Admin','HR'].includes(u.role),'Only Admin and HR can configure leave policy.');const policy=p.policy;require_(policy&&Object.keys(policy).every(k=>['workingDays','holidays','approverId'].includes(k)),'Invalid leave policy.');
