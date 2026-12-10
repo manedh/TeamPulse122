@@ -15,7 +15,8 @@ test('invitation route is no-store/no-referrer and withholds invite details unti
  assert.match(code,/createTemplateFromFile\('InvitationBootstrap'\)/);
  assert.match(code,/createHtmlOutputFromFile\('Index'\)\.getContent\(\)/);
  assert.ok(code.includes("marker='</body>'"));
- assert.ok(code.includes('bootstrap.evaluate().getContent()+marker'));
+ assert.ok(code.includes("position<0?html+bootstrapHtml"));
+ assert.ok(code.includes('bootstrap.evaluate().getContent()'));
  assert.match(code,/bootstrap\.invitationBootstrap=JSON\.stringify/);
  assert.doesNotMatch(code,/createTemplateFromFile\('Index'\)/);
  assert.match(code,/\\\\u003c/);
