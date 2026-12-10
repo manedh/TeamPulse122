@@ -3,26 +3,13 @@ import {ArrowRight,Building2,Eye,EyeOff,ImagePlus,Trash2} from 'lucide-react';
 import {usePreferences} from '../components/PreferencesProvider.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
 import {validateOrganizationLogo,validateOrganizationRegistration} from '../utils/organizationValidation.js';
+import {compressOrganizationLogo} from '../utils/compressOrganizationLogo.js';
 import '../styles/organizationRegistration.css';
 
 const industries=['Technology','Professional Services','Healthcare','Education','Finance','Manufacturing','Retail','Consulting','Other'];
 const countries=['India','United States','United Kingdom','Canada','Australia','Other'];
 const timezones=['Asia/Kolkata','America/New_York','America/Los_Angeles','Europe/London','Europe/Paris','Australia/Sydney','UTC'];
 const sizes=['1-10','11-50','51-200','201-500','501-1000','1000+'];
-function readAsDataUrl(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('Could not read image.'));reader.onload=()=>resolve(String(reader.result||''));reader.readAsDataURL(blob);});}
-async function compressLogo(file){
- const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas'),context=canvas.getContext('2d');let result=null;
- try{
-  for(const edge of [384,320,256,192]){
-   const scale=Math.min(1,edge/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));context.clearRect(0,0,canvas.width,canvas.height);context.drawImage(bitmap,0,0,canvas.width,canvas.height);
-   for(const quality of [.72,.58,.44]){result=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',quality));if(!result)result=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));if(result&&result.size<=9000)break;}
-   if(result&&result.size<=9000)break;
-  }
- }finally{bitmap.close?.();}
- if(!result||result.size>9000)throw new Error('This logo cannot be compressed enough for the 32 KB request limit. Remove it and continue without a logo.');
- return readAsDataUrl(result);
-}
-
 export default function OrganizationRegistration({organizations=[],onRegister,onVerifyOtp,onResendOtp,onOpenSample,canReturnToWorkspace,onBack,realMode=false}){
  const {t}=usePreferences();
  const [logoPreview,setLogoPreview]=useState(''),[errors,setErrors]=useState({}),[busy,setBusy]=useState(false),[showPasswords,setShowPasswords]=useState(false),[registered,setRegistered]=useState(false),[otpSent,setOtpSent]=useState(false),[otp,setOtp]=useState(''),[registrationEmail,setRegistrationEmail]=useState(''),[resendCooldown,setResendCooldown]=useState(0);
@@ -31,7 +18,7 @@ export default function OrganizationRegistration({organizations=[],onRegister,on
  async function chooseLogo(event){
   const file=event.target.files?.[0];if(!file)return;
   const validation=await validateOrganizationLogo(file);if(validation){setErrors(old=>({...old,logo:validation}));event.target.value='';return;}
-  try{const value=await compressLogo(file);setLogoPreview(value);setErrors(old=>({...old,logo:''}));}
+  try{const value=await compressOrganizationLogo(file);setLogoPreview(value);setErrors(old=>({...old,logo:''}));}
   catch(error){setErrors(old=>({...old,logo:error.message||'The selected logo could not be compressed.'}));event.target.value='';}
  }
  async function submit(event){

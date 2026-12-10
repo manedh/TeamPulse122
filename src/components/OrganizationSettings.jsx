@@ -5,15 +5,18 @@ import {usePreferences} from './PreferencesProvider.jsx';
 import {applyBrandTokens} from '../utils/organizationBranding.js';
 import {validateOrganizationLogo} from '../utils/organizationValidation.js';
 import {isValidTimeZone} from '../utils/meetings.js';
+import {request} from '../data/client.js';
+import {compressOrganizationLogo} from '../utils/compressOrganizationLogo.js';
 
 const workingDaysList=[['Monday',1],['Tuesday',2],['Wednesday',3],['Thursday',4],['Friday',5],['Saturday',6],['Sunday',0]];
-export default function OrganizationSettings(){
+export default function OrganizationSettings({realMode=false,branding,onBrandingChange}){
  const {organization,updateOrganization}=useOrganization();
  const {theme,t}=usePreferences();
  const [draft,setDraft]=useState(null),[logoError,setLogoError]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
  useEffect(()=>{setDraft({...organization,timezone:organization.timezone||'Asia/Kolkata',workingDays:organization.workingDays||[1,2,3,4,5],holidays:organization.holidays||[],departments:organization.departments||[],designations:organization.designations||[]});},[organization]);
  useEffect(()=>{if(!draft)return;applyBrandTokens(document.documentElement.style,draft.brandColor,theme);},[draft?.brandColor,theme]);
  useEffect(()=>()=>{applyBrandTokens(document.documentElement.style,organization.brandColor,theme);},[organization.brandColor,theme]);
+ if(realMode)return <TenantBrandingSettings branding={branding} onBrandingChange={onBrandingChange}/>;
  if(!draft)return <div className="empty" role="status">{t('Loading organization settings...')}</div>;
  const set=(key,value)=>setDraft(current=>({...current,[key]:value}));
  async function save(event){
@@ -54,4 +57,13 @@ export default function OrganizationSettings(){
   </form>
   <div className="orgsettings-links"><a href="/audit-log">{t('View audit log')}</a><span><span className="demo-badge">{t('Demo data')}</span></span></div>
  </section>;
+}
+
+function TenantBrandingSettings({branding={},onBrandingChange}){
+ const {t}=usePreferences();
+ const [name,setName]=useState(branding.name||'TeamPulse'),[logo,setLogo]=useState(branding.logo||''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+ useEffect(()=>{setName(branding.name||'TeamPulse');setLogo(branding.logo||'');},[branding.name,branding.logo]);
+ async function chooseLogo(event){const file=event.target.files?.[0];if(!file)return;setError('');setNotice('');try{setLogo(await compressOrganizationLogo(file));}catch(cause){setError(cause.message||'The selected logo could not be read.');event.target.value='';}}
+ async function save(event){event.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');try{const saved=await request('saveOrganizationBranding',{name,logo});setName(saved.name);setLogo(saved.logo||'');onBrandingChange?.(saved);setNotice('Organization branding saved.');}catch(cause){setError(cause.message||'Organization branding could not be saved.');}finally{setBusy(false);}}
+ return <section className="panel orgsettings"><div className="orgsettings-heading"><span className="orgsettings-logo">{logo?<img src={logo} alt={t('{name} logo',{name})}/>:<Building2 size={20}/>}</span><div><h3>{t('Organization profile')}</h3><p>{t('Manage your company name and logo for everyone in this workspace.')}</p></div></div>{error&&<p className="error" role="alert">{t(error)}</p>}{notice&&<p className="authsuccess" role="status">{t(notice)}</p>}<form className="orgsettings-form" onSubmit={save}><label>{t('Company name')}<input required minLength="2" maxLength="120" value={name} onChange={event=>setName(event.target.value)}/></label><label className="orgsettings-logo-picker">{t('Company logo')}<span>{logo&&<span className="orgsettings-logo orgsettings-logo-preview"><img src={logo} alt={t('Company logo preview')}/></span>}<span className="orgsettings-file"><ImagePlus size={16}/>{t('Choose PNG, JPG, or WebP logo')}<input type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" onChange={chooseLogo}/></span>{logo&&<button type="button" onClick={()=>setLogo('')}>{t('Remove logo')}</button>}</span></label><small>{t('PNG, JPG, or WebP · up to 1 MB before compression.')}</small><button className="primary" disabled={busy}><Save size={16}/>{t(busy?'Saving...':'Save organization branding')}</button></form></section>;
 }

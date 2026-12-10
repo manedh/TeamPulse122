@@ -177,7 +177,7 @@ function unknownLogin_(payload){
 }
 const PUBLIC_ORGANIZATION_ACTIONS_=['registerOrganization','verifyOrganizationOtp','resendOrganizationOtp'];
 const PLATFORM_ACTIONS_=['platformLogin','platformSession','platformLogout','listOrganizations','getOrganization','approveOrganization','rejectOrganization','suspendOrganization','activateOrganization','updateOrganizationPlan','listPlatformAudit'];
-const SUPPORTED_ACTIONS_=new Set(['acceptInvitation','accessHistory','assignDepartments','attendance','attendanceSnapshot','bootstrap','cancelInvitation','changePassword','checkAccount','commentDailyReport','create','createAttendance','createGroupLeave','dailyReportHistory','deleteAnnouncement','deleteEmployee','deleteEmployeeAccount','deleteLeave','deleteProject','deleteRecord','editLeave','employeeAccess','employeeDeletionPreview','getInvitation','inviteEmployee','leaveDecision','leaveReport','listInvitations','login','logout','messageSnapshot','notificationDismiss','notificationOpen','notificationRead','notificationSnapshot','rebuildReportSheet','register','registerOrganization','reportSnapshot','requestPasswordReset','resendInvitation','resendOrganizationOtp','resetPassword','saveDailyReport','saveLeavePolicy','sendMessage','sessionActivity','setInitialPassword','taskStatus','updateProfile','updateRecord','updateWorkDetails','verifyOrganizationOtp','verifyPasswordReset',...PLATFORM_ACTIONS_]);
+const SUPPORTED_ACTIONS_=new Set(['acceptInvitation','accessHistory','assignDepartments','attendance','attendanceSnapshot','bootstrap','cancelInvitation','changePassword','checkAccount','commentDailyReport','create','createAttendance','createGroupLeave','dailyReportHistory','deleteAnnouncement','deleteEmployee','deleteEmployeeAccount','deleteLeave','deleteProject','deleteRecord','editLeave','employeeAccess','employeeDeletionPreview','getInvitation','inviteEmployee','leaveDecision','leaveReport','listInvitations','login','logout','messageSnapshot','notificationDismiss','notificationOpen','notificationRead','notificationSnapshot','rebuildReportSheet','register','registerOrganization','reportSnapshot','requestPasswordReset','resendInvitation','resendOrganizationOtp','resetPassword','saveDailyReport','saveLeavePolicy','saveOrganizationBranding','sendMessage','sessionActivity','setInitialPassword','taskStatus','updateProfile','updateRecord','updateWorkDetails','verifyOrganizationOtp','verifyPasswordReset',...PLATFORM_ACTIONS_]);
 function unknownActionError_(){const error=new Error('The configured Apps Script backend does not recognise this action. Check the backend URL and deployment version.');error.code='UNKNOWN_ACTION';return error;}
 function api(req){
  requestBook_=null;requestRows_={};notificationActor_=null;requestOrganization_=null;requestProvisioning_=false;let lock=null;
@@ -215,6 +215,7 @@ function apiScoped_(req){requestBook_=null;requestRows_={};notificationActor_=nu
  if(req.action==='sessionActivity'){touchSession_(req.token);return {ok:true,data:{}};}
  if(['listInvitations','inviteEmployee','resendInvitation','cancelInvitation'].includes(req.action))return invitationApiResult_(()=>{const invitationUser=currentUser_(req.token);notificationActor_=invitationUser.id;if(req.action==='listInvitations')return listInvitations_(invitationUser);if(req.action==='inviteEmployee')return inviteEmployee_(invitationUser,p);if(req.action==='resendInvitation')return resendInvitation_(invitationUser,p);return cancelInvitation_(invitationUser,p);});
  const u=currentUser_(req.token);notificationActor_=u.id;
+ if(req.action==='saveOrganizationBranding')return {ok:true,data:saveOrganizationBranding_(u,p)};
  if(['notificationSnapshot','notificationRead','notificationDismiss','notificationOpen'].includes(req.action))return {ok:true,data:notificationsAction_(u,req.action,p)};
  if(['reportSnapshot','saveDailyReport','commentDailyReport','dailyReportHistory','rebuildReportSheet'].includes(req.action))return {ok:true,data:dailyReportsAction_(u,req.action,p)};
  if(req.action==='leaveReport')return {ok:true,data:leaveReport_(u)};
@@ -420,7 +421,27 @@ function saveSheetSetting_(id,value,updatedBy){
  const record={id,value,updated:new Date().toISOString(),updatedBy};if(rows_('settings').some(row=>row.id===id))update_('settings',record);else append_('settings',record);
 }
 function leavePolicy_(){const stored=spreadsheet_().getSheetByName('settings')?rows_('settings').find(row=>row.id==='leavePolicy'):null;const raw=stored?stored.value:PropertiesService.getScriptProperties().getProperty('LEAVE_POLICY');if(!raw)return {...defaultLeavePolicy};let policy;try{policy=JSON.parse(raw);}catch{throw Error('Invalid leave calendar configuration.');}return policy;}
-function tenantBranding_(){const stored=spreadsheet_().getSheetByName('settings')?rows_('settings').find(row=>row.id==='organizationBranding'):null;let branding={};try{branding=stored?JSON.parse(stored.value||'{}'):{};}catch(_){branding={};}const trustedName=String(branding.name||'').trim(),organizationName=trustedName||masterRows_('Organizations').find(row=>row.organizationId===requestOrganization_.id)?.name||'TeamPulse',name=String(organizationName).trim().slice(0,120),logo=String(branding.logo||'');return {name:name||'TeamPulse',logo:logo.length<=12064&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(logo)?logo:''};}
+function tenantBranding_(){
+ require_(requestOrganization_&&requestOrganization_.id,'Organization context is missing.');
+ const setting=spreadsheet_().getSheetByName('settings')?rows_('settings').find(row=>row.id==='organizationBranding'):null;
+ let branding={};try{branding=setting?JSON.parse(setting.value||'{}'):{};}catch(_){branding={};}
+ const organization=masterRows_('Organizations').find(row=>row.organizationId===requestOrganization_.id),name=String(branding.name||organization&&organization.name||'TeamPulse').trim().slice(0,120)||'TeamPulse';
+ const validLogo=value=>typeof value==='string'&&value.length<=12064&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
+ let logo=validLogo(branding.logo)?branding.logo:'';
+ if(!logo){
+  const registration=masterRows_('RegistrationRecords').find(row=>row.id===requestOrganization_.id),mime=registration&&registration.logoMime,base64=registration&&registration.logoBase64;
+  if(['image/png','image/jpeg','image/webp'].includes(mime)&&typeof base64==='string'&&base64.length<=12000&&/^[A-Za-z0-9+/]+={0,2}$/.test(base64))logo='data:'+mime+';base64,'+base64;
+  if(logo)saveSheetSetting_('organizationBranding',JSON.stringify({name,logo}),'branding-recovery');
+ }
+ return {name,logo};
+}
+function saveOrganizationBranding_(user,p){
+ require_(user&&user.role==='Admin','Only the organization Admin can update company branding.');
+ require_(p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).every(key=>['name','logo'].includes(key)),'Invalid organization branding request.');
+ const name=typeof p.name==='string'?p.name.trim():'';require_(name.length>=2&&name.length<=120,'Enter a company name between 2 and 120 characters.');
+ const validated=validateRegistrationLogo_(p.logo||''),logo=validated.mime?'data:'+validated.mime+';base64,'+validated.base64:'';
+ saveSheetSetting_('organizationBranding',JSON.stringify({name,logo}),user.id);audit_(user.id,'saveOrganizationBranding','organization');return tenantBranding_();
+}
 function saveLeavePolicy_(u,p){
  require_(['Admin','HR'].includes(u.role),'Only Admin and HR can configure leave policy.');const policy=p.policy;require_(policy&&Object.keys(policy).every(k=>['workingDays','holidays','approverId'].includes(k)),'Invalid leave policy.');
  require_(Array.isArray(policy.workingDays)&&policy.workingDays.length>0&&policy.workingDays.length<=7&&policy.workingDays.every(day=>Number.isInteger(day)&&day>=0&&day<=6)&&new Set(policy.workingDays).size===policy.workingDays.length,'Choose valid working days.');
