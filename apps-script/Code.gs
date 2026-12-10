@@ -22,7 +22,8 @@ const SCHEMA = {
  audit:['id','actor','action','target','created'],
  credentials:['id','employeeId','email','passwordHash','failedAttempts','lockedUntil','created','lastLogin'],
  accessEvents:['id','employeeId','action','status','latitude','longitude','accuracy','created'],
- sessions:['id','employeeId','tokenHash','expires','revoked','created']
+ sessions:['id','employeeId','tokenHash','expires','revoked','created'],
+ meetings:['id','key','title','description','time','daysOfWeek','timeZone','url','enabled','departments','calendarEventId','guestEmails','provisioningStatus','lastSyncedAt','provisioningError']
 };
 let requestBook_=null;
 let requestRows_=null,notificationActor_=null;
@@ -45,6 +46,100 @@ function setup(){
  require_(organization,'Migrate the existing company or register this Admin email before running setup().');
  return withOrganizationContext_(organization,setupForCurrentOrganization_);
 }
+function defaultMeetingConfigurations_(timeZone){
+ const zone=typeof timeZone==='string'&&timeZone.trim()?timeZone.trim(): 'Asia/Kolkata';
+ return [
+  {id:'morning',key:'morning',title:'Morning meeting',description:'Align on priorities. Set the day in motion.',time:'10:30',daysOfWeek:[1,2,3,4,5],timeZone:zone,enabled:true},
+  {id:'eod',key:'eod',title:'EOD meeting',description:'Share progress. Close the day with clarity.',time:'18:30',daysOfWeek:[1,2,3,4,5],timeZone:zone,enabled:true}
+ ];
+}
+function meetingId_(key){return requestOrganization_.id+'-'+key;}
+function ensureMeetingConfigurations_(){
+ require_(requestOrganization_&&requestOrganization_.id,'Organization context is missing.');
+ const sheet=spreadsheet_().getSheetByName('meetings');
+ require_(sheet,'Meeting configuration tab is missing.');
+ let existing;
+ try{existing=rows_('meetings');}catch(_){existing=[];}
+ const registration=masterRows_('RegistrationRecords').find(row=>row.id===requestOrganization_.id)||{};
+ const organization=masterRows_('Organizations').find(row=>row.organizationId===requestOrganization_.id)||{};
+ const timeZone=String(organization.timezone||registration.timezone||'Asia/Kolkata');
+ let changed=false;
+ for(const defaults of defaultMeetingConfigurations_(timeZone)){
+  const id=meetingId_(defaults.key),found=existing.find(row=>row.id===id);
+  if(!found){
+   append_('meetings',{...defaults,id,url:'',departments:[],calendarEventId:'',guestEmails:'',provisioningStatus:'PENDING',lastSyncedAt:'',provisioningError:''});
+   changed=true;
+  }
+ }
+ if(changed)invalidateRows_('meetings');
+ return rows_('meetings').filter(row=>row.id===meetingId_('morning')||row.id===meetingId_('eod'));
+}
+function googleCalendarAuthorized_(){
+ try{return typeof Calendar==='object'&&typeof Calendar.Events==='object'&&typeof Calendar.Events.insert==='function';}catch(_){return false;}
+}
+function meetingNextOccurrence_(time,timeZone){
+ const [hour,minute]=String(time||'10:30').split(':').map(Number);
+ const now=new Date(),start=new Date(now.getTime());
+ start.setHours(hour||0,minute||0,0,0);
+ while(start.getDay()===0||start.getDay()===6||start<=now)start.setDate(start.getDate()+1);
+ return start.toISOString();
+}
+function meetingGuestEmails_(){
+ const admin=masterRows_('Organizations').find(row=>row.organizationId===requestOrganization_.id);
+ const registration=masterRows_('RegistrationRecords').find(row=>row.id===requestOrganization_.id);
+ const emails=[admin&&admin.adminEmail,registration&&registration.email];
+ for(const employee of rows_('employees')){
+  if(employee.status==='Active'&&employee.email)emails.push(employee.email);
+ }
+ const unique=new Map();
+ for(const value of emails){
+  try{const email=email_(value);if(email&&!unique.has(email))unique.set(email,{email});}catch(_){}
+ }
+ return [...unique.values()];
+}
+function meetingProvisioningError_(error){
+ return String(error&&error.message||error||'Meeting provisioning failed').slice(0,500);
+}
+function provisionOrganizationMeetings_(){
+ ensureMeetingConfigurations_();
+ if(!googleCalendarAuthorized_()){
+  for(const meeting of rows_('meetings')){
+   if(meeting.id===meetingId_('morning')||meeting.id===meetingId_('eod')){
+    update_('meetings',{...meeting,provisioningStatus:'PENDING_AUTHORIZATION',provisioningError:'Google Calendar authorization is unavailable.',lastSyncedAt:new Date().toISOString()});
+   }
+  }
+  return {state:'PENDING_AUTHORIZATION',meetings:[]};
+ }
+ const guests=meetingGuestEmails_(),created=[];
+ for(const meeting of rows_('meetings')){
+  if(meeting.id!==meetingId_('morning')&&meeting.id!==meetingId_('eod'))continue;
+  try{
+   const start=meetingNextOccurrence_(meeting.time,meeting.timeZone);
+   const endDate=new Date(start);
+   if(!isNaN(endDate.getTime()))endDate.setMinutes(endDate.getMinutes()+60);
+    const end=endDate.toISOString();
+   const resource={summary:meeting.title,description:meeting.description+' TeamPulse organization: '+requestOrganization_.id,start:{dateTime:start,timeZone:meeting.timeZone},end:{dateTime:end,timeZone:meeting.timeZone},recurrence:['RRULE:FREQ=WEEKLY;BYDAY=MO,TUE,WED,THU,FRI'],attendees:guests,conferenceData:{createRequest:{requestId:meeting.id+'-'+Utilities.getUuid(),conferenceSolutionKey:{type:'hangoutsMeet'}}}};
+   let event=null;
+   if(meeting.calendarEventId){
+    if(typeof Calendar.Events.get==='function')event=Calendar.Events.get(meeting.calendarEventId,'primary');
+    if(!event)event={id:meeting.calendarEventId,hangoutLink:meeting.url};
+   }else{
+    event=Calendar.Events.insert(resource,'primary',{conferenceDataVersion:1,sendUpdates:'all'});
+   }
+   if(meeting.calendarEventId&&event&&typeof Calendar.Events.patch==='function')event=Calendar.Events.patch({summary:resource.summary,description:resource.description,attendees:guests,start:resource.start,end:resource.end,recurrence:resource.recurrence},meeting.calendarEventId,'primary',{sendUpdates:'all'});
+   const url=event&&event.hangoutLink||(event&&event.conferenceData&&event.conferenceData.entryPoints||[]).find(entry=>entry.entryPointType==='video')?.uri||meeting.url||'';
+   const updated={...meeting,calendarEventId:event&&event.id||meeting.calendarEventId,url,enabled:true,guestEmails:guests.map(item=>item.email).join(','),provisioningStatus:url?'ACTIVE':'PENDING_AUTHORIZATION',lastSyncedAt:new Date().toISOString(),provisioningError:url?'': 'Google Meet link was not returned.'};
+   update_('meetings',updated);created.push(updated);
+  }catch(error){
+   update_('meetings',{...meeting,provisioningStatus:'RETRY_PENDING',provisioningError:meetingProvisioningError_(error),lastSyncedAt:new Date().toISOString()});
+  }
+ }
+ invalidateRows_('meetings');
+ return {state:created.length===2?'ACTIVE':'RETRY_PENDING',meetings:created};
+}
+function retryOrganizationMeetings_(){
+ try{return provisionOrganizationMeetings_();}catch(error){console.error('Meeting provisioning retry unavailable: '+meetingProvisioningError_(error));return {state:'RETRY_PENDING',meetings:[]};}
+}
 function setupForCurrentOrganization_(provisioningAdmin,lockAlreadyHeld,deferProvisioningAdmin){
  const lock=LockService.getScriptLock();if(!lockAlreadyHeld)lock.waitLock(15000);
  try{
@@ -54,6 +149,7 @@ function setupForCurrentOrganization_(provisioningAdmin,lockAlreadyHeld,deferPro
  if(provisioningAdmin){
   const logo=provisioningAdmin&&provisioningAdmin.logoMime&&provisioningAdmin.logoBase64?`data:${provisioningAdmin.logoMime};base64,${provisioningAdmin.logoBase64}`:'';
   saveSheetSetting_('organizationBranding',JSON.stringify({name:String(provisioningAdmin&&provisioningAdmin.companyName||'').trim(),logo}), 'provisioning');
+  ensureMeetingConfigurations_();
   if(deferProvisioningAdmin)return;
   const profiles=rows_('employees').filter(row=>String(row.email).toLowerCase()===email),credentials=rows_('credentials').filter(row=>String(row.email).toLowerCase()===email);
   require_(profiles.length<=1&&credentials.length<=1,'Registration Admin account is duplicated.');
@@ -210,7 +306,7 @@ function apiScoped_(req){requestBook_=null;requestRows_={};notificationActor_=nu
  if(req.action==='verifyPasswordReset')return {ok:true,data:verifyPasswordReset_(p)};
  if(req.action==='resetPassword')return {ok:true,data:resetPassword_(p)};
  if(req.action==='getInvitation')return invitationApiResult_(()=>getInvitation_(p));
- if(req.action==='acceptInvitation')return invitationApiResult_(()=>acceptInvitation_(p));
+ if(req.action==='acceptInvitation')return invitationApiResult_(()=>{const result=acceptInvitation_(p);try{retryOrganizationMeetings_();}catch(_){ }return result;});
  if(['register','login'].includes(req.action))return {ok:true,data:authentication_(req.action,p)};
  if(req.action==='sessionActivity'){touchSession_(req.token);return {ok:true,data:{}};}
  if(['listInvitations','inviteEmployee','resendInvitation','cancelInvitation'].includes(req.action))return invitationApiResult_(()=>{const invitationUser=currentUser_(req.token);notificationActor_=invitationUser.id;if(req.action==='listInvitations')return listInvitations_(invitationUser);if(req.action==='inviteEmployee')return inviteEmployee_(invitationUser,p);if(req.action==='resendInvitation')return resendInvitation_(invitationUser,p);return cancelInvitation_(invitationUser,p);});
@@ -239,11 +335,11 @@ function apiScoped_(req){requestBook_=null;requestRows_={};notificationActor_=nu
  record.email=email_(record.email);require_(!rows_('employees').some(e=>e.id!==employee.id&&e.email.toLowerCase()===record.email),'Email already exists.');require_(!record.employeeCode||!rows_('employees').some(e=>e.id!==employee.id&&e.employeeCode===record.employeeCode),'Employee ID already exists.');
  require_(!record.joiningDate||/^\d{4}-\d{2}-\d{2}$/.test(record.joiningDate)&&!isNaN(Date.parse(record.joiningDate))&&new Date(record.joiningDate).toISOString().slice(0,10)===record.joiningDate,'Enter a valid joining date.');
  require_(!record.reportingManagerId||rows_('employees').some(e=>e.id===record.reportingManagerId&&e.id!==employee.id&&e.status==='Active'),'Choose an active reporting manager.');require_(record.designation.trim()&&record.department.trim(),'Designation and department are required.');
- const credentials=rows_('credentials');require_(!credentials.some(c=>c.employeeId!==employee.id&&c.email===record.email),'Email already has credentials.');credentials.filter(c=>c.employeeId===employee.id).forEach(c=>update_('credentials',{...c,email:record.email}));update_('employees',{...employee,...record});audit_(u.id,'updateWorkDetails',employee.id);const fresh=rows_('employees').find(e=>e.id===u.id);return {ok:true,data:{user:publicUser_(fresh),db:state_(fresh)}};
+ const credentials=rows_('credentials');require_(!credentials.some(c=>c.employeeId!==employee.id&&c.email===record.email),'Email already has credentials.');credentials.filter(c=>c.employeeId===employee.id).forEach(c=>update_('credentials',{...c,email:record.email}));update_('employees',{...employee,...record});try{retryOrganizationMeetings_();}catch(_){ }audit_(u.id,'updateWorkDetails',employee.id);const fresh=rows_('employees').find(e=>e.id===u.id);return {ok:true,data:{user:publicUser_(fresh),db:state_(fresh)}};
  }
  if(req.action==='changePassword'){changePassword_(u,p);return {ok:true,data:{}};}
  if(req.action==='employeeDeletionPreview')return {ok:true,data:employeeDeletionPreview_(u,p)};
- if(req.action==='deleteEmployeeAccount')return {ok:true,data:deleteEmployeeAccount_(u,p)};
+ if(req.action==='deleteEmployeeAccount'){const data=deleteEmployeeAccount_(u,p);try{retryOrganizationMeetings_();}catch(_){ }return {ok:true,data};}
  if(req.action==='createGroupLeave')return {ok:true,data:createGroupLeave_(u,p)};
  if(req.action==='saveLeavePolicy')return {ok:true,data:saveLeavePolicy_(u,p)};
  if(req.action==='assignDepartments')return {ok:true,data:assignDepartments_(u,p)};
@@ -253,15 +349,15 @@ function apiScoped_(req){requestBook_=null;requestRows_={};notificationActor_=nu
  require_(['Active','Pending','Inactive'].includes(p.status)&&['Admin','HR','Team Leader','Employee'].includes(p.role),'Invalid access settings.');
  require_(u.role==='Admin'||(!['Admin','HR'].includes(e.role)&&!['Admin','HR'].includes(p.role)),'Only Admin can change privileged access.');
  require_(e.role!=='Admin'||(p.role==='Admin'&&p.status==='Active')||rows_('employees').some(x=>x.id!==e.id&&x.role==='Admin'&&x.status==='Active'),'Keep at least one active Admin.');
- e.role=p.role;e.status=p.status;update_('employees',e);if(e.status!=='Active')revokeSessions_(e.id);target=e.id;
- }else if(req.action==='deleteEmployee'){require_(admin,'Only Admin and HR can delete employees.');const employee=rows_('employees').find(e=>e.id===p.id&&e.status!=='Deleted');require_(employee,'Employee not found.');require_(employee.id!==u.id,'You cannot delete your own account.');require_(u.role==='Admin'||!['Admin','HR'].includes(employee.role),'Only Admin can delete privileged accounts.');require_(employee.role!=='Admin'||rows_('employees').some(e=>e.id!==employee.id&&e.role==='Admin'&&e.status==='Active'),'Keep at least one active Admin.');revokeSessions_(employee.id);employee.status='Deleted';update_('employees',employee);target=employee.id}else if(req.action==='deleteProject'){require_(admin,'Only Admin and HR can delete projects.');require_(typeof p.id==='string'&&p.id.length>0,'Project ID is required.');require_(rows_('projects').some(project=>project.id===p.id),'Project not found.');const linked=new Set(rows_('tasks').filter(task=>task.projectId===p.id).map(task=>task.id));const taskSheet=spreadsheet_().getSheetByName('tasks');const taskIds=taskSheet.getRange(1,1,taskSheet.getLastRow(),1).getValues();for(let index=taskIds.length-1;index>0;index--)if(linked.has(taskIds[index][0]))taskSheet.deleteRow(index+1);const sheet=spreadsheet_().getSheetByName('projects');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===p.id);require_(index>0,'Project not found.');sheet.deleteRow(index+1);target=p.id}else if(req.action==='deleteAnnouncement'){require_(admin,'Only Admin and HR can delete announcements.');require_(typeof p.id==='string'&&p.id.length>0,'Announcement ID is required.');require_(rows_('announcements').some(a=>a.id===p.id),'Announcement not found.');const sheet=spreadsheet_().getSheetByName('announcements');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===p.id);require_(index>0,'Announcement not found.');sheet.deleteRow(index+1);target=p.id}else if(req.action==='create'){const k=p.collection;require_(['employees','projects','tasks','worklogs','leaves','announcements'].includes(k),'Unknown collection.');require_(['employees','announcements'].includes(k)?admin:['projects','tasks'].includes(k)?lead:true);require_(p.record&&typeof p.record==='object','Invalid record.');const r={};SCHEMA[k].filter(f=>!['id','created','employeeId','reviewer','managerId','totalDays','approverId','rejectionReason','groupId','submittedBy'].includes(f)).forEach(f=>{if(p.record[f]!==undefined)r[f]=p.record[f]});validate_(k,r,u);r.id=Utilities.getUuid();r.created=new Date().toISOString();if(k==='tasks')r.managerId=u.id;if(k==='employees')ensureOrganizationUser_(r.email,requestOrganization_.id);append_(k,r);if(k==='leaves')notifyLeaveAdmins_(u,r);target=r.id}else if(req.action==='taskStatus'){const t=rows_('tasks').find(t=>t.id===p.id);require_(t,'Task not found.');require_(t.assignee===u.id||canManageTask_(u,t));const status=p.status==='Done'?'Completed':p.status;require_(['To do','In progress','Blocked','In review','Completed'].includes(status),'Invalid status.');t.status=status;update_('tasks',t);target=t.id}else if(['editLeave','deleteLeave'].includes(req.action)){
+ e.role=p.role;e.status=p.status; update_('employees',e);if(e.status!=='Active')revokeSessions_(e.id);target=e.id;try{retryOrganizationMeetings_();}catch(_){}
+ }else if(req.action==='deleteEmployee'){require_(admin,'Only Admin and HR can delete employees.');const employee=rows_('employees').find(e=>e.id===p.id&&e.status!=='Deleted');require_(employee,'Employee not found.');require_(employee.id!==u.id,'You cannot delete your own account.');require_(u.role==='Admin'||!['Admin','HR'].includes(employee.role),'Only Admin can delete privileged accounts.');require_(employee.role!=='Admin'||rows_('employees').some(e=>e.id!==employee.id&&e.role==='Admin'&&e.status==='Active'),'Keep at least one active Admin.');revokeSessions_(employee.id);employee.status='Deleted';update_('employees',employee);try{retryOrganizationMeetings_();}catch(_){ }target=employee.id}else if(req.action==='deleteProject'){require_(admin,'Only Admin and HR can delete projects.');require_(typeof p.id==='string'&&p.id.length>0,'Project ID is required.');require_(rows_('projects').some(project=>project.id===p.id),'Project not found.');const linked=new Set(rows_('tasks').filter(task=>task.projectId===p.id).map(task=>task.id));const taskSheet=spreadsheet_().getSheetByName('tasks');const taskIds=taskSheet.getRange(1,1,taskSheet.getLastRow(),1).getValues();for(let index=taskIds.length-1;index>0;index--)if(linked.has(taskIds[index][0]))taskSheet.deleteRow(index+1);const sheet=spreadsheet_().getSheetByName('projects');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===p.id);require_(index>0,'Project not found.');sheet.deleteRow(index+1);target=p.id}else if(req.action==='deleteAnnouncement'){require_(admin,'Only Admin and HR can delete announcements.');require_(typeof p.id==='string'&&p.id.length>0,'Announcement ID is required.');require_(rows_('announcements').some(a=>a.id===p.id),'Announcement not found.');const sheet=spreadsheet_().getSheetByName('announcements');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===p.id);require_(index>0,'Announcement not found.');sheet.deleteRow(index+1);target=p.id}else if(req.action==='create'){const k=p.collection;require_(['employees','projects','tasks','worklogs','leaves','announcements'].includes(k),'Unknown collection.');require_(['employees','announcements'].includes(k)?admin:['projects','tasks'].includes(k)?lead:true);require_(p.record&&typeof p.record==='object','Invalid record.');const r={};SCHEMA[k].filter(f=>!['id','created','employeeId','reviewer','managerId','totalDays','approverId','rejectionReason','groupId','submittedBy'].includes(f)).forEach(f=>{if(p.record[f]!==undefined)r[f]=p.record[f]});validate_(k,r,u);r.id=Utilities.getUuid();r.created=new Date().toISOString();if(k==='tasks')r.managerId=u.id; if(k==='employees')ensureOrganizationUser_(r.email,requestOrganization_.id);append_(k,r);if(k==='employees')try{retryOrganizationMeetings_();}catch(_){ }if(k==='leaves')notifyLeaveAdmins_(u,r);target=r.id}else if(req.action==='taskStatus'){const t=rows_('tasks').find(t=>t.id===p.id);require_(t,'Task not found.');require_(t.assignee===u.id||canManageTask_(u,t));const status=p.status==='Done'?'Completed':p.status;require_(['To do','In progress','Blocked','In review','Completed'].includes(status),'Invalid status.');t.status=status;update_('tasks',t);target=t.id}else if(['editLeave','deleteLeave'].includes(req.action)){
  const leave=rows_('leaves').find(row=>row.id===p.id);require_(leave,'Leave request not found.');require_(leave.employeeId===u.id,'You can only change your own leave requests.');require_(leave.status==='Pending','Only pending leave requests can be edited or deleted.');
  if(req.action==='editLeave'){require_(p.record&&typeof p.record==='object','Invalid leave details.');require_(Object.keys(p.record).every(key=>['type','start','end','reason','duration','half'].includes(key)),'Only leave details can be edited.');const record={type:p.record.type,start:p.record.start,end:p.record.end,reason:p.record.reason,duration:p.record.duration||'Full day',half:p.record.half||''};validate_('leaves',record,u,leave.id);update_('leaves',{...leave,...record});}
  else{const sheet=spreadsheet_().getSheetByName('leaves');const ids=sheet.getRange(1,1,sheet.getLastRow(),1).getValues();const index=ids.findIndex(row=>row[0]===leave.id);require_(index>0,'Leave request not found.');sheet.deleteRow(index+1);}
  target=leave.id;
  }else if(req.action==='leaveDecision'){
  const l=rows_('leaves').find(l=>l.id===p.id);require_(l&&l.status==='Pending','Leave is missing or already reviewed.');require_(l.employeeId!==u.id&&l.submittedBy!==u.id,'You cannot review your own leave or a group request you submitted.');require_(admin||l.approverId===u.id,'Only Admin, HR or the designated approver can review this request.');require_(['Approved','Rejected'].includes(p.status),'Invalid decision.');
- require_(p.status!=='Rejected'||typeof p.rejectionReason==='string','A rejection reason is required.');const rejectionReason=p.status==='Rejected'?p.rejectionReason.trim():'';require_(p.status!=='Rejected'||rejectionReason.length>0&&rejectionReason.length<=1000,'A rejection reason between 1 and 1000 characters is required.');l.status=p.status;l.reviewer=u.id;l.rejectionReason=rejectionReason;update_('leaves',l);target=l.id}else if(req.action==='attendance'){if(p.requireLocation===true)require_(validLocation_(p.location),'A valid current location is required. Allow location and try again.');const closedAttendanceIds=[];const date=Utilities.formatDate(new Date(),'Asia/Kolkata','yyyy-MM-dd');const matches=rows_('attendance').filter(a=>String(a.employeeId)===String(u.id)&&a.date===date);let a=(p.kind==='out'&&p.attendanceId?matches.find(a=>String(a.id)===String(p.attendanceId)):null)||matches.find(a=>a.checkIn&&!a.checkOut)||matches[0];require_(['in','out'].includes(p.kind),'Invalid attendance action.');if(p.kind==='in'){require_(p.workMode===undefined||['Work from home','Work from office'].includes(p.workMode),'Choose a valid work mode.');require_(!matches.some(row=>row.checkIn&&!row.checkOut),'Punch out your open attendance before punching in again.');a={id:Utilities.getUuid(),employeeId:u.id,date,workMode:p.workMode||'',checkIn:new Date().toISOString(),checkOut:'',created:new Date().toISOString()};append_('attendance',a)}else{require_(a&&a.checkIn&&!a.checkOut,'No open punch-in for your account today. Attendance shown for other employees cannot be punched out by you.');a.checkOut=new Date().toISOString();update_('attendance',a);closedAttendanceIds.push(a.id);matches.filter(other=>other.id!==a.id&&other.checkIn&&!other.checkOut).forEach(other=>{other.checkOut=a.checkOut;update_('attendance',other);closedAttendanceIds.push(other.id);})}const event=accessEvent_(u,p.kind==='in'?'punchIn':'punchOut',p.location,a.id);target=a.id;if(p.compact===true){audit_(u.id,'attendance',a.id);return {ok:true,data:{attendance:a,event,closedAttendanceIds}};}}else throw Error('Unknown action.');append_('audit',{id:Utilities.getUuid(),actor:u.id,action:req.action,target,created:new Date().toISOString()});return {ok:true,data:{db:state_(u)}}}catch(e){console.error('TeamPulse API request failed.');return {ok:false,code:e.code,error:e.message||'Unable to complete request.'}}finally{requestBook_=null;requestRows_=null;notificationActor_=null;if(lock.hasLock())lock.releaseLock()}}
+ require_(p.status!=='Rejected'||typeof p.rejectionReason==='string','A rejection reason is required.');const rejectionReason=p.status==='Rejected'?p.rejectionReason.trim():'';require_(p.status!=='Rejected'||rejectionReason.length>0&&rejectionReason.length<=1000,'A rejection reason between 1 and 1000 characters is required.');l.status=p.status;l.reviewer=u.id;l.rejectionReason=rejectionReason;update_('leaves',l);target=l.id}else if(req.action==='attendance'){if(p.requireLocation===true)require_(validLocation_(p.location),'A valid current location is required. Allow location and try again.');const closedAttendanceIds=[];const date=Utilities.formatDate(new Date(),'Asia/Kolkata','yyyy-MM-dd');const matches=rows_('attendance').filter(a=>String(a.employeeId)===String(u.id)&&a.date===date);let a=(p.kind==='out'&&p.attendanceId?matches.find(a=>String(a.id)===String(p.attendanceId)):null)||matches.find(a=>a.checkIn&&!a.checkOut)||matches[0];require_(['in','out'].includes(p.kind),'Invalid attendance action.');if(p.kind==='in'){require_(p.workMode===undefined||['Work from home','Work from office'].includes(p.workMode),'Choose a valid work mode.');require_(!matches.some(row=>row.checkIn&&!row.checkOut),'Punch out your open attendance before punching in again.');a={id:Utilities.getUuid(),employeeId:u.id,date,workMode:p.workMode||'',checkIn:new Date().toISOString(),checkOut:'',created:new Date().toISOString()};append_('attendance',a)}else{require_(a&&a.checkIn&&!a.checkOut,'No open punch-in for your account today. Attendance shown for other employees cannot be punched out by you.');a.checkOut=new Date().toISOString();update_('attendance',a);closedAttendanceIds.push(a.id);matches.filter(other=>other.id!==a.id&&other.checkIn&&!other.checkOut).forEach(other=>{other.checkOut=a.checkOut;update_('attendance',other);closedAttendanceIds.push(other.id);})}const event=accessEvent_(u,p.kind==='in'?'punchIn':'punchOut',p.location,a.id);target=a.id;if(p.compact===true){audit_(u.id,'attendance',a.id);return {ok:true,data:{attendance:a,event,closedAttendanceIds}};}}else throw Error('Unknown action.');append_('audit',{id:Utilities.getUuid(),actor:u.id,action:req.action,target,created:new Date().toISOString()});return {ok:true,data:{db:state_(u)}}  }catch(e){console.error('TeamPulse API request failed.');return {ok:false,code:e.code,error:e.message||'Unable to complete request.'}}finally{requestBook_=null;requestRows_=null;notificationActor_=null;if(lock.hasLock())lock.releaseLock()}}
 
 
 function doPost(e){let r;try{const text=e&&e.postData&&e.postData.contents;require_(typeof text==='string'&&Utilities.newBlob(text).getBytes().length<=32768,'Invalid request.');r=api(JSON.parse(text));}catch{r={ok:false,error:'Invalid request.'};}return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);}
@@ -751,6 +847,7 @@ function processNotificationSchedule_(){
  }finally{requestBook_=null;requestRows_=null;notificationActor_=null;requestOrganization_=null;lock.releaseLock();}
 }
 function processNotificationScheduleForCurrentOrganization_(){
+ retryOrganizationMeetings_();
  ensureNotificationSheets_();const now=new Date(),day=Utilities.formatDate(now,'Asia/Kolkata','yyyy-MM-dd'),clock=Utilities.formatDate(now,'Asia/Kolkata','HH:mm').split(':').map(Number),minutes=clock[0]*60+clock[1],schedule=reportReminderSchedule_();
  if(minutes>=schedule.start&&minutes<schedule.end){
   const policy=leavePolicy_(),leaves=rows_('leaves'),reports=reportRows_('dailyReports'),events=new Set(rows_('notificationEvents').map(e=>e.id));

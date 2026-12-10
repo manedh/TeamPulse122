@@ -150,7 +150,15 @@ export async function setOrganizationStatus(id,status,reason=''){
  const organization=organizations.find(item=>item.id===id);
  if(!organization)throw new Error('Organization not found.');
  if(!transitions[organization.status]?.has(status))throw new Error(`Cannot change an organization from ${organization.status} to ${status}.`);
- const updated={...organization,status,statusReason:String(reason||'').trim()};
+ let meetings=organization.meetings;
+ if(status==='Active'&&(!Array.isArray(meetings)||meetings.length===0)){
+  const safeId=String(id).toLowerCase().replace(/[^a-z0-9]+/g,'').slice(0,8)||'team';
+  meetings=[
+   {id:`${id}-morning`,organizationId:id,title:'Morning meeting',description:'Align on priorities. Set the day in motion.',time:'10:30',daysOfWeek:[1,2,3,4,5],timeZone:organization.timezone||'Asia/Kolkata',url:`https://meet.google.com/${safeId}-morn`,enabled:true,departments:[]},
+   {id:`${id}-eod`,organizationId:id,title:'EOD meeting',description:'Share progress. Close the day with clarity.',time:'18:30',daysOfWeek:[1,2,3,4,5],timeZone:organization.timezone||'Asia/Kolkata',url:`https://meet.google.com/${safeId}-eod`,enabled:true,departments:[]}
+  ];
+ }
+ const updated={...organization,status,statusReason:String(reason||'').trim(),...(meetings!==undefined?{meetings}: {})};
  persistOrganizations(organizations.map(item=>item.id===id?updated:item));
  return clone(updated);
 }
