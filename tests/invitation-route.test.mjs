@@ -14,11 +14,14 @@ test('invitation route is no-store/no-referrer and withholds invite details unti
  assert.match(code,/e&&e\.parameter/);
  assert.match(code,/createTemplateFromFile\('InvitationBootstrap'\)/);
  assert.match(code,/createHtmlOutputFromFile\('Index'\)\.getContent\(\)/);
+ assert.ok(code.includes("marker='</body>'"));
+ assert.ok(code.includes('bootstrap.evaluate().getContent()+marker'));
  assert.match(code,/bootstrap\.invitationBootstrap=JSON\.stringify/);
  assert.doesNotMatch(code,/createTemplateFromFile\('Index'\)/);
  assert.match(code,/\\\\u003c/);
  const generatedIndex=fs.readFileSync('deployment/Index.html','utf8');
  assert.doesNotMatch(generatedIndex,/<\?|\?>/);
+ assert.equal((generatedIndex.match(/<\/body>/g)||[]).length,1);
  const generatedBootstrap=fs.readFileSync('deployment/InvitationBootstrap.html','utf8');
  assert.deepEqual(generatedBootstrap.match(/<\?|\?>/g),['<?','?>']);
  assert.match(generatedBootstrap,/<script id="server-bootstrap" type="application\/json"><\?!= invitationBootstrap \?><\/script>/);

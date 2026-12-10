@@ -89,9 +89,9 @@ function doGet(e){
  const params=e&&e.parameter||{},page=typeof params.page==='string'&&params.page==='accept-invitation'?'accept-invitation':'',token=typeof params.token==='string'&&params.token.length<=200?params.token:'';
  const bootstrap=HtmlService.createTemplateFromFile('InvitationBootstrap');
  bootstrap.invitationBootstrap=JSON.stringify({page,token}).replace(/[<>&\u2028\u2029]/g,char=>({'<':'\\u003c','>':'\\u003e','&':'\\u0026','\u2028':'\\u2028','\u2029':'\\u2029'}[char]));
- const html=HtmlService.createHtmlOutputFromFile('Index').getContent(),marker='<!-- TEAMPULSE_INVITATION_BOOTSTRAP -->';
- require_(html.indexOf(marker)!==-1&&html.indexOf(marker)===html.lastIndexOf(marker),'Invitation bootstrap placeholder is missing or duplicated.');
- return HtmlService.createHtmlOutput(html.replace(marker,bootstrap.evaluate().getContent())).setTitle('TeamPulse').addMetaTag('referrer','no-referrer');
+ const html=HtmlService.createHtmlOutputFromFile('Index').getContent(),marker='</body>';
+ require_(html.indexOf(marker)!==-1&&html.indexOf(marker)===html.lastIndexOf(marker),'Invitation bootstrap insertion point is missing or duplicated.');
+ return HtmlService.createHtmlOutput(html.replace(marker,bootstrap.evaluate().getContent()+marker)).setTitle('TeamPulse').addMetaTag('referrer','no-referrer');
 }
 function rowsUncached_(k){const sheet=spreadsheet_().getSheetByName(k);if(!sheet)throw Error('Run setup() before opening TeamPulse.');if(k==='tasks')return readTasks_(sheet);if(k==='leaves')return readLeaves_(sheet);const data=sheet.getDataRange().getValues();if(k==='attendance'&&JSON.stringify(data[0])===JSON.stringify(SCHEMA.attendance.slice(0,-1))){sheet.getRange(1,SCHEMA.attendance.length,1,1).setValues([['workMode']]);data[0]=SCHEMA.attendance;}if(k==='employees'){const headers=data[0]||[];require_(JSON.stringify(headers.slice(0,8))===JSON.stringify(SCHEMA.employees.slice(0,8)),'Unexpected columns in employees');for(let i=8;i<SCHEMA.employees.length;i++){if(headers[i]===undefined||headers[i]===''){sheet.getRange(1,i+1,1,1).setValues([[SCHEMA.employees[i]]]);headers[i]=SCHEMA.employees[i];}}data[0]=headers;}if(JSON.stringify((data[0]||[]).slice(0,SCHEMA[k].length))!==JSON.stringify(SCHEMA[k]))throw Error('Unexpected columns in '+k);return data.slice(1).filter(r=>r[0]).map(r=>Object.fromEntries(SCHEMA[k].map((h,i)=>[h,sheetValue_(h,r[i])])))}
 function cell_(v){return typeof v==='string'&&/^[=+\-@]/.test(v)?"'"+v:v}
