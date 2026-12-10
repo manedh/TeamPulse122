@@ -145,9 +145,9 @@ function invitationEmailHtml_(invitation,inviter,companyName,url){
 function sendInvitationEmail_(invitation,token,user){
  try{
   if(typeof MailApp.getRemainingDailyQuota==='function'&&MailApp.getRemainingDailyQuota()<1){const quota=Error('Daily email quota is exhausted.');quota.code='INVITATION_QUOTA';throw quota;}
-  let serviceUrl;try{serviceUrl=ScriptApp.getService().getUrl();}catch(error){const unavailable=Error('Invitation links are unavailable.');unavailable.code='INVITATION_URL_UNAVAILABLE';unavailable.originalError=error;throw unavailable;}
+  let serviceUrl;try{serviceUrl=PropertiesService.getScriptProperties().getProperty('INVITATION_BASE_URL')||ScriptApp.getService().getUrl();}catch(error){const unavailable=Error('Invitation links are unavailable.');unavailable.code='INVITATION_URL_UNAVAILABLE';unavailable.originalError=error;throw unavailable;}
   if(!(typeof serviceUrl==='string'&&/^https:\/\//i.test(serviceUrl))){const unavailable=Error('Invitation links are unavailable.');unavailable.code='INVITATION_URL_UNAVAILABLE';throw unavailable;}
-  const separator=serviceUrl.includes('?')?'&':'?',url=serviceUrl+separator+'page=accept-invitation#'+token;
+  const separator=serviceUrl.includes('?')?'&':'?',url=serviceUrl+separator+'page=accept-invitation&token='+encodeURIComponent(token);
   const inviter=rows_('employees').find(employee=>employee.id===user.id),companyName=invitationCompanyName_();
   const body='Hello '+invitation.employeeName+',\n\n'+(inviter?inviter.name:'Your TeamPulse administrator')+' invited you to join '+companyName+' on TeamPulse.\n\nAccept invitation and join TeamPulse: '+url+'\n\nThis invitation expires in 7 days. Ignore this email if it was not meant for you.';
   MailApp.sendEmail({to:invitation.email,subject:'Invitation to join TeamPulse - '+companyName,body,htmlBody:invitationEmailHtml_(invitation,inviter?inviter.name:'Your TeamPulse administrator',companyName,url),name:'TeamPulse'});

@@ -17,6 +17,9 @@ import './styles/organization.css';
 
 try{const saved=readPreferences(localStorage);document.documentElement.lang=saved.language;document.documentElement.dataset.theme=saved.theme;}catch{}
 const currentPath=window.location.pathname.replace(/\/$/,'')||'/';
+const bootstrapElement=document.getElementById('server-bootstrap');
+let serverBootstrap={};
+if(bootstrapElement){try{serverBootstrap=JSON.parse(bootstrapElement.textContent||'{}');}catch{}bootstrapElement.textContent='';bootstrapElement.remove();}
 const resetRoute=currentPath==='/reset-password';
 const routeParams=new URLSearchParams(window.location.search);
 const invitationRoute=currentPath==='/accept-invitation'||routeParams.get('page')==='accept-invitation';
@@ -29,4 +32,4 @@ if(demoBuild&&currentPath==='/'&&!invitationDashboardRoute)clearOrganizationSess
 const demoSession=!demoBuild||resetRoute||invitationRoute||invitationDashboardRoute?null:getOrganizationSession();
 const demoWorkspaceRoute=Boolean(demoBuild&&!registrationRoute&&!invitationRoute&&!invitationDashboardRoute&&currentPath!=='/'&&demoSession?.activeOrganizationId);
 if(demoWorkspaceRoute)openOrganizationWorkspace(demoSession);
-createRoot(document.getElementById('root')).render(<PreferencesProvider><OrganizationProvider>{invitationRoute?<AcceptInvitation/>:resetRoute?<PasswordRecovery onBack={()=>window.location.replace('/')}/>:currentPath==='/super-admin'?<SuperAdmin/>:registrationRoute&&!demoBuild?<OrganizationRegistration realMode onRegister={registerOrganization} onVerifyOtp={verifyOrganizationOtp} onResendOtp={resendOrganizationOtp}/>:registrationRoute||demoWorkspaceRoute?<OrganizationDemoFlow initialSession={demoSession} forceRegistration={registrationRoute}/>:<App/>}</OrganizationProvider></PreferencesProvider>);
+createRoot(document.getElementById('root')).render(<PreferencesProvider><OrganizationProvider>{invitationRoute?<AcceptInvitation initialToken={serverBootstrap.token||routeParams.get('token')||''}/>:resetRoute?<PasswordRecovery onBack={()=>window.location.replace('/')}/>:currentPath==='/super-admin'?<SuperAdmin/>:registrationRoute&&!demoBuild?<OrganizationRegistration realMode onRegister={registerOrganization} onVerifyOtp={verifyOrganizationOtp} onResendOtp={resendOrganizationOtp}/>:registrationRoute||demoWorkspaceRoute?<OrganizationDemoFlow initialSession={demoSession} forceRegistration={registrationRoute}/>:<App/>}</OrganizationProvider></PreferencesProvider>);

@@ -21,8 +21,8 @@ function setup(email='admin@company.test'){
 
 function invite(b,record=employee,token=b.token){return b.call('inviteEmployee',record,token);}
 function emailedToken(message){
- const match=(message.htmlBody||'').match(/#([a-f0-9]{64,})/);
- assert.ok(match,'invitation email should contain the one-time token in its fragment');
+ const match=(message.htmlBody||'').match(/(?:[?&]|&amp;)token=([a-f0-9]{64,})/);
+ assert.ok(match,'invitation email should contain the one-time token in its query');
  return match[1];
 }
 

@@ -3,14 +3,14 @@ import {request,setSession} from '../data/client.js';
 import {usePreferences} from '../components/PreferencesProvider.jsx';
 
 const invalidMessage='This invitation link is invalid or expired. Request a new invitation.';
-export default function AcceptInvitation(){
+export default function AcceptInvitation({initialToken=''}){
  const {t}=usePreferences();
  const tokenRef=useRef('');
  const [invitation,setInvitation]=useState(null),[invalid,setInvalid]=useState(false),[error,setError]=useState(''),[reference,setReference]=useState(''),[busy,setBusy]=useState(false),[password,setPassword]=useState('');
  useEffect(()=>{
-  const token=window.location.hash.slice(1);
+  const token=initialToken||new URLSearchParams(window.location.search).get('token')||window.location.hash.slice(1);
   tokenRef.current=token;
-  window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search);
+  const cleanUrl=new URL(window.location.href);cleanUrl.searchParams.delete('token');cleanUrl.hash='';window.history.replaceState(window.history.state,'',cleanUrl.pathname+cleanUrl.search);
   if(!token){setInvalid(true);setReference('INVALID_INVITATION');return;}
   let active=true;
   request('getInvitation',{token}).then(result=>{if(active)setInvitation(result);}).catch(cause=>{
@@ -31,14 +31,8 @@ export default function AcceptInvitation(){
    const result=await request('acceptInvitation',{token:tokenRef.current,newPassword:values.newPassword,confirmPassword:values.confirmPassword});
    tokenRef.current='';
    setSession(result.token);
-   const dashboard=new URL(window.location.href);
-   if(dashboard.searchParams.get('page')==='accept-invitation'){
-    dashboard.searchParams.set('page','invitation-dashboard');dashboard.hash='';
-    window.location.replace(dashboard.toString());
-   }else{
-    const destination=new URL('/',window.location.origin);destination.searchParams.set('invitationDashboard','1');
-    window.location.replace(destination.toString());
-   }
+   const dashboard=new URL(window.location.href);dashboard.searchParams.delete('token');dashboard.searchParams.set('page','invitation-dashboard');dashboard.hash='';
+   window.location.replace(dashboard.toString());
   }catch(cause){
    if(cause.code==='INVALID_INVITATION'){tokenRef.current='';setInvitation(null);setInvalid(true);}
    else setError(cause.message);
