@@ -3,11 +3,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import React from 'react';
+import path from 'node:path';
 import {renderToStaticMarkup} from 'react-dom/server';
 
 test('every screen renders empty and populated workspaces for all four roles',async t=>{
  globalThis.sessionStorage={getItem:()=>null};
- const server=await createServer({server:{middlewareMode:true},appType:'custom'});
+ const server=await createServer({configFile:false,envDir:false,root:process.cwd(),server:{middlewareMode:true},appType:'custom',css:{postcss:{plugins:[]}},resolve:{alias:{'@organization-api':path.join(process.cwd(),'src/data/organizationApi.real.js')}},optimizeDeps:{noDiscovery:true,include:[]}});
  t.after(async()=>{await server.close();delete globalThis.sessionStorage;});
  const {default:PreferencesProvider}=await server.ssrLoadModule('/src/components/PreferencesProvider.jsx');
  const noop=()=>{};
@@ -31,7 +32,7 @@ test('every screen renders empty and populated workspaces for all four roles',as
 });
 
 test('record editors render populated fields for each editable module',async t=>{
- const server=await createServer({server:{middlewareMode:true},appType:'custom'});t.after(()=>server.close());
+ const server=await createServer({configFile:false,envDir:false,root:process.cwd(),server:{middlewareMode:true},appType:'custom',css:{postcss:{plugins:[]}},resolve:{alias:{'@organization-api':path.join(process.cwd(),'src/data/organizationApi.real.js')}},optimizeDeps:{noDiscovery:true,include:[]}});t.after(()=>server.close());
  const {default:Editor}=await server.ssrLoadModule('/src/components/RecordEditor.jsx');
  const db={employees:[{id:'a',name:'Admin',role:'Admin',status:'Active'},{id:'e',name:'Employee',role:'Employee',status:'Active'}],projects:[{id:'p',name:'Project',owner:'a'}]};
  const records={employees:{id:'e',name:'Employee',email:'employee@example.com',department:'Legacy department',designation:'Developer'},projects:{id:'p',name:'Project',description:'Scope',owner:'a',department:'IT',due:'2026-10-28',status:'Planning'},tasks:{id:'t',title:'Task',projectId:'p',assignee:'e',priority:'High',due:'2026-10-28',status:'To do'},announcements:{id:'n',title:'Notice',message:'Hello'},attendance:{id:'at',employeeId:'e',date:'2026-10-28',checkIn:'2026-10-28T03:30:00Z',checkOut:'2026-10-28T11:30:00Z'}};
@@ -45,7 +46,7 @@ test('record editors render populated fields for each editable module',async t=>
 });
 
 test('Admin and Team Leader use the same complete task form',async t=>{
- const server=await createServer({server:{middlewareMode:true},appType:'custom'});t.after(()=>server.close());
+ const server=await createServer({configFile:false,envDir:false,root:process.cwd(),server:{middlewareMode:true},appType:'custom',css:{postcss:{plugins:[]}},resolve:{alias:{'@organization-api':path.join(process.cwd(),'src/data/organizationApi.real.js')}},optimizeDeps:{noDiscovery:true,include:[]}});t.after(()=>server.close());
  const {default:Editor}=await server.ssrLoadModule('/src/components/TaskEditor.jsx');
  const db={employees:[],taskAssignees:[{id:'e',name:'Employee Name'}],projects:[{id:'p',name:'Owned project',owner:'l'},{id:'q',name:'Other project',owner:'a'}]};
  for(const user of [{id:'a',role:'Admin'},{id:'l',role:'Team Leader'}]){
@@ -58,15 +59,15 @@ test('Admin and Team Leader use the same complete task form',async t=>{
 });
 
 test('leave editor shows account name, required details and calculated half-day total in English',async t=>{
- const server=await createServer({server:{middlewareMode:true},appType:'custom'});t.after(()=>server.close());const {default:Editor}=await server.ssrLoadModule('/src/components/LeaveEditor.jsx');const {default:Provider}=await server.ssrLoadModule('/src/components/PreferencesProvider.jsx');
+ const server=await createServer({configFile:false,envDir:false,root:process.cwd(),server:{middlewareMode:true},appType:'custom',css:{postcss:{plugins:[]}},resolve:{alias:{'@organization-api':path.join(process.cwd(),'src/data/organizationApi.real.js')}},optimizeDeps:{noDiscovery:true,include:[]}});t.after(()=>server.close());const {default:Editor}=await server.ssrLoadModule('/src/components/LeaveEditor.jsx');const {default:Provider}=await server.ssrLoadModule('/src/components/PreferencesProvider.jsx');
  for(const language of ['en']){const html=renderToStaticMarkup(React.createElement(Provider,{initialPreferences:{language,theme:'light'}},React.createElement(Editor,{user:{id:'e',name:'Logged In Employee'},db:{employees:[{id:'h',name:'Approver Name',role:'HR',status:'Active'}]},record:{type:'Other',start:'2026-11-02',end:'2026-11-02',duration:'Half day',half:'First half',reason:'Personal'},mutate:()=>{},onClose:()=>{}})));
  assert.ok(html.includes('Logged In Employee'));assert.ok(html.includes('readOnly'));assert.ok(html.includes('Approver Name'));assert.ok(html.includes('>0.5</output>'));for(const field of ['type','start','end','duration','half','reason'])assert.ok(html.includes('name="'+field+'"'));assert.equal(html.includes('name="employeeId"'),false);assert.equal(html.includes('name="status"'),false);}
 });
 
-test('employee account sees only department teammates without management controls or private contacts',async t=>{globalThis.sessionStorage={getItem:()=>null};t.after(()=>{delete globalThis.sessionStorage;});const server=await createServer({server:{middlewareMode:true},appType:'custom'});t.after(()=>server.close());const {default:Screen}=await server.ssrLoadModule('/src/pages/Employees.jsx');const me={id:'e',name:'Employee One',role:'Employee',status:'Active',department:'Software Developer',email:'own@example.test'};const other={id:'x',name:'Employee Two',role:'Employee',status:'Active',department:'Software Engineer'};const html=renderToStaticMarkup(React.createElement(Screen,{db:{employees:[me],employeeDirectory:[{id:me.id,name:me.name,role:me.role,status:me.status,department:me.department},other,{id:'outside',name:'Outside Department',department:'HR',role:'Employee',status:'Active'}],teamPresence:[]},me,role:'Employee',admin:false,search:'',filtered:rows=>rows,initials:()=> 'E',badge:value=>value,setSearch:()=>{}}));assert.equal((html.match(/class="personcard"/g)||[]).length,2);assert.ok(html.includes('Employee Two'));assert.equal(html.includes('Outside Department'),false);assert.ok(html.includes('2 teammates'));assert.equal(html.includes('Delete employee'),false);assert.equal(html.includes('>Edit</button>'),false);});
+test('employee account sees only department teammates without management controls or private contacts',async t=>{globalThis.sessionStorage={getItem:()=>null};t.after(()=>{delete globalThis.sessionStorage;});const server=await createServer({configFile:false,envDir:false,root:process.cwd(),server:{middlewareMode:true},appType:'custom',css:{postcss:{plugins:[]}},resolve:{alias:{'@organization-api':path.join(process.cwd(),'src/data/organizationApi.real.js')}},optimizeDeps:{noDiscovery:true,include:[]}});t.after(()=>server.close());const {default:Screen}=await server.ssrLoadModule('/src/pages/Employees.jsx');const me={id:'e',name:'Employee One',role:'Employee',status:'Active',department:'Software Developer',email:'own@example.test'};const other={id:'x',name:'Employee Two',role:'Employee',status:'Active',department:'Software Engineer'};const html=renderToStaticMarkup(React.createElement(Screen,{db:{employees:[me],employeeDirectory:[{id:me.id,name:me.name,role:me.role,status:me.status,department:me.department},other,{id:'outside',name:'Outside Department',department:'HR',role:'Employee',status:'Active'}],teamPresence:[]},me,role:'Employee',admin:false,search:'',filtered:rows=>rows,initials:()=> 'E',badge:value=>value,setSearch:()=>{}}));assert.equal((html.match(/class="personcard"/g)||[]).length,2);assert.ok(html.includes('Employee Two'));assert.equal(html.includes('Outside Department'),false);assert.ok(html.includes('2 teammates'));assert.equal(html.includes('Delete employee'),false);assert.equal(html.includes('>Edit</button>'),false);});
 
 test('group leave selection is available to leaders and includes select-all and member checkboxes',async t=>{
- const server=await createServer({server:{middlewareMode:true},appType:'custom'});t.after(()=>server.close());
+ const server=await createServer({configFile:false,envDir:false,root:process.cwd(),server:{middlewareMode:true},appType:'custom',css:{postcss:{plugins:[]}},resolve:{alias:{'@organization-api':path.join(process.cwd(),'src/data/organizationApi.real.js')}},optimizeDeps:{noDiscovery:true,include:[]}});t.after(()=>server.close());
  const {default:Editor}=await server.ssrLoadModule('/src/components/LeaveEditor.jsx');
  for(const role of ['Team Leader','Admin','Employee','HR']){
  const html=renderToStaticMarkup(React.createElement(Editor,{user:{id:'l',name:'Leader',role},db:{employees:[],leaveRequestMembers:[{id:'e',name:'Member'}]},busy:false,onClose:()=>{},mutate:()=>{}}));

@@ -1,10 +1,11 @@
 import React,{createContext,useCallback,useContext,useEffect,useMemo,useState} from 'react';
 import {usePreferences} from './PreferencesProvider.jsx';
+import {useLayoutEffect} from 'react';
 import {
  getOrganization,getOrganizationSession,listOrganizations,registerOrganization as register,
  setActiveOrganization,setOrganizationStatus as changeStatus,updateOrganization as update
 } from '@organization-api';
-import {applyBrandTokens} from '../utils/organizationBranding.js';
+import {applyBrandTokens,normalizeOrganizationBranding} from '../utils/organizationBranding.js';
 const demoBuild=typeof import.meta.env==='undefined'||import.meta.env.MODE==='demo';
 
 const neutralOrganization={id:'teampulse-default',name:'TeamPulse',logo:'',status:'Active',plan:'Demo',timezone:'Asia/Kolkata'};
@@ -34,10 +35,11 @@ export default function OrganizationProvider({children}){
   }finally{setLoading(false);}
  },[]);
  useEffect(()=>{refresh().catch(error=>console.error('Unable to load demo organizations.',error));},[refresh]);
- useEffect(()=>{
-  applyBrandTokens(document.documentElement.style,organization.brandColor,theme);
+ useLayoutEffect(()=>{
+  if(!demoBuild)return;
+  applyBrandTokens(document.documentElement.style,normalizeOrganizationBranding(organization),theme);
   document.documentElement.dataset.brandTheme=theme;
- },[organization.brandColor,theme]);
+ },[organization,theme]);
  const selectOrganization=useCallback(async id=>{
   const session=await setActiveOrganization(id);
   const selected=await getOrganization(id);

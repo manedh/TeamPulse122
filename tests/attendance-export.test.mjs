@@ -15,8 +15,8 @@ test('Excel download round-trips selected records, IST timestamps and literal em
  await workbook.xlsx.load(await attendanceWorkbook(filterAttendance(rows,'2026-10-27'),id=>id==='1'?'=Employee':'Other'));
  const sheet=workbook.getWorksheet('Login logout');assert.equal(sheet.rowCount,3);
  const saved=[sheet.getRow(2).values.slice(1),sheet.getRow(3).values.slice(1)];
- assert.deepEqual(saved.find(r=>r[1]==='1'),['=Employee','1','2026-10-27','2026-10-27 09:00:00','2026-10-27 18:00:00','WFH']);
- assert.deepEqual(saved.find(r=>r[1]==='2'),['Other','2','2026-10-27','09:00','','Not specified']);
+ assert.deepEqual(saved.find(r=>r[1]==='1'),['=Employee','1','2026-10-27','2026-10-27 09:00:00','2026-10-27 18:00:00','WFH',0,'','']);
+ assert.deepEqual(saved.find(r=>r[1]==='2'),['Other','2','2026-10-27','09:00','','Not specified',0,'','']);
  assert.equal(sheet.getRow(1).getCell(1).font.bold,true);
 });
 

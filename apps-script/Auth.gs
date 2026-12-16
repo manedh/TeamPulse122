@@ -4,12 +4,12 @@ function email_(value){require_(typeof value==='string'&&value.length<=254&&/^[^
 function password_(value){require_(typeof value==='string'&&value.length>=12&&!bcrypt.truncates(value),'Password must contain at least 12 characters and at most 72 UTF-8 bytes.');}
 function digest_(value){return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,value,Utilities.Charset.UTF_8).map(b=>(b&255).toString(16).padStart(2,'0')).join('');}
 function hashPassword_(password){password_(password);const bytes=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,Utilities.getUuid()+Utilities.getUuid(),Utilities.Charset.UTF_8).slice(0,16).map(b=>b&255);return bcrypt.hashSync(password,'$2b$12$'+bcrypt.encodeBase64(bytes,16));}
-function publicUser_(u){return Object.fromEntries(SCHEMA.employees.map(k=>[k,u[k]||'']));}
+function publicUser_(u,viewer=u){return Object.fromEntries(SCHEMA.employees.filter(k=>k!=='dateOfBirth'||['Admin','HR'].includes(viewer&&viewer.role)||viewer&&viewer.id===u.id).map(k=>[k,u[k]||'']));}
 function limitAuth_(action,emailValue){const email=email_(emailValue),cache=CacheService.getScriptCache();const key='AUTH_RATE_'+action+'_'+digest_(email);let r;try{r=JSON.parse(cache.get(key)||'null');}catch{}const now=Date.now();if(!r||!Number.isFinite(r.start)||!Number.isFinite(r.count)||now-r.start>=900000)r={start:now,count:0};const maximum=action==='register'?20:action==='login'?150:action==='checkAccount'?30:action==='platformLogin'?30:10;require_(r.count<maximum,'Too many requests. Please try again later.');r.count++;cache.put(key,JSON.stringify(r),900);}
 function audit_(actor,action,target){append_('audit',{id:Utilities.getUuid(),actor,action,target,created:new Date().toISOString()});}
 function authentication_(action,p){
  const email=email_(p.email);limitAuth_(action,email);if(action==='register')password_(p.password);else require_(typeof p.password==='string'&&p.password.length>0&&!bcrypt.truncates(p.password),'Enter your password.');
- const existing=rows_('employees').find(e=>e.email.toLowerCase()===email);let credential=rows_('credentials').find(c=>c.email===email);
+ const credentialLookupStarted=Date.now(),existing=rows_('employees').find(e=>e.email.toLowerCase()===email);let credential=rows_('credentials').find(c=>c.email===email);if(action==='login')timingMetric_('login.credentialLookup',credentialLookupStarted);
  if(action==='register'){
  require_(!credential,'This account already exists. Use Log in.');
  require_(!existing||!['Admin','HR','Team Leader'].includes(existing.role),'This account is managed by your administrator.');
@@ -21,16 +21,25 @@ function authentication_(action,p){
  append_('credentials',{id:Utilities.getUuid(),employeeId:u.id,email,passwordHash,failedAttempts:0,lockedUntil:'',created:now,lastLogin:''});ensureOrganizationUser_(email,requestOrganization_.id);audit_(u.id,'register',u.id);
  return {pending:true,message:'Your account has been created. Admin/HR can now see your profile in Employees. Once approved, log in with your email and password.'};
  }
- // A fixed dummy bcrypt comparison makes unknown accounts follow the same expensive path.
+ // A fixed dummy bcrypt comparison keeps unknown accounts on the same expensive path.
  require_(!credential||!credential.lockedUntil||Date.parse(credential.lockedUntil)<=Date.now(),'Too many failed attempts. Try again after 15 minutes.');
- const valid=bcrypt.compareSync(p.password,credential?credential.passwordHash:'$2b$12$LQv3c1yqBWVHxkd0LHAkCOYHVEfFQRH7V6M4K8E9Q0fR4/46.dJLS');
- if(!credential||!valid){if(credential){credential.failedAttempts=Number(credential.failedAttempts||0)+1;if(credential.failedAttempts>=5){credential.lockedUntil=new Date(Date.now()+900000).toISOString();credential.failedAttempts=0;}update_('credentials',credential);}throw Error('Email or password is incorrect.');}
- const u=rows_('employees').find(e=>e.id===credential.employeeId);require_(u,'Account unavailable. Contact your administrator.');
- require_(u.status==='Active',u.status==='Pending'?'Your account is awaiting Admin/HR approval.':'Your account is inactive. Contact your administrator.');
- credential.failedAttempts=0;credential.lockedUntil='';credential.lastLogin=new Date().toISOString();update_('credentials',credential);
- const token=Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,'');
- const created=new Date().toISOString(),tokenHash=digest_(token),expires=new Date(Date.now()+SESSION_IDLE_TIMEOUT_MS).toISOString();append_('sessions',{id:Utilities.getUuid(),employeeId:u.id,tokenHash,expires,revoked:'',created});indexTenantSession_(tokenHash,requestOrganization_.id,expires,'session');audit_(u.id,'login',u.id);
- return {token,user:publicUser_(u),db:state_(u),branding:tenantBranding_()};
+ const bcryptStarted=Date.now(),valid=bcrypt.compareSync(p.password,credential?credential.passwordHash:'$2b$12$LQv3c1yqBWVHxkd0LHAkCOYHVEfFQRH7V6M4K8E9Q0fR4/46.dJLS');timingMetric_('login.bcryptCheck',bcryptStarted);
+ if(!credential||!valid){
+  if(credential){const attemptLock=LockService.getScriptLock();attemptLock.waitLock(30000);try{invalidateRows_('credentials');const current=rows_('credentials').find(row=>row.id===credential.id);if(current&&current.passwordHash===credential.passwordHash){current.failedAttempts=Number(current.failedAttempts||0)+1;if(current.failedAttempts>=5){current.lockedUntil=new Date(Date.now()+900000).toISOString();current.failedAttempts=0;}update_('credentials',current);}}finally{attemptLock.releaseLock();}}
+  throw Error('Email or password is incorrect.');
+ }
+ const sessionStarted=Date.now(),loginLock=LockService.getScriptLock();loginLock.waitLock(30000);
+ try{
+  invalidateRows_('credentials');invalidateRows_('employees');
+  const currentCredential=rows_('credentials').find(row=>row.id===credential.id),u=currentCredential&&rows_('employees').find(employee=>employee.id===currentCredential.employeeId);
+  require_(currentCredential&&currentCredential.passwordHash===credential.passwordHash,'Email or password is incorrect.');
+  require_(!currentCredential.lockedUntil||Date.parse(currentCredential.lockedUntil)<=Date.now(),'Too many failed attempts. Try again after 15 minutes.');
+  require_(u,'Account unavailable. Contact your administrator.');require_(u.status==='Active',u.status==='Pending'?'Your account is awaiting Admin/HR approval.':'Your account is inactive. Contact your administrator.');
+  currentCredential.failedAttempts=0;currentCredential.lockedUntil='';currentCredential.lastLogin=new Date().toISOString();update_('credentials',currentCredential);
+  const token=Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,''),created=new Date().toISOString(),tokenHash=digest_(token),expires=new Date(Date.now()+SESSION_IDLE_TIMEOUT_MS).toISOString();
+  append_('sessions',{id:Utilities.getUuid(),employeeId:u.id,tokenHash,expires,revoked:'',created});indexTenantSession_(tokenHash,requestOrganization_.id,expires,'session');
+  timingMetric_('login.sessionCreation',sessionStarted);return {token,user:publicUser_(u,u)};
+ }finally{loginLock.releaseLock();}
 }
 function revokeSessions_(employeeId){rows_('sessions').filter(s=>s.employeeId===employeeId&&!s.revoked).forEach(s=>{s.revoked=new Date().toISOString();update_('sessions',s);});}
 function changePassword_(u,p){password_(p.newPassword);require_(typeof p.currentPassword==='string'&&!bcrypt.truncates(p.currentPassword),'Current password is invalid.');const c=rows_('credentials').find(c=>c.employeeId===u.id);require_(c&&bcrypt.compareSync(p.currentPassword,c.passwordHash),'Current password is incorrect.');c.passwordHash=hashPassword_(p.newPassword);c.failedAttempts=0;c.lockedUntil='';update_('credentials',c);revokeSessions_(u.id);audit_(u.id,'changePassword',u.id);}
@@ -56,6 +65,16 @@ function invitationCompanyName_(){return tenantBranding_().name;}
 function invitationFailure_(error){const detail=String(error&&error.message||error||'').toLowerCase();let code=error&&Object.prototype.hasOwnProperty.call(INVITATION_FAILURE_MESSAGES_,error.code)?error.code:'';if(!code){if(/daily email quota|email quota|mail quota/.test(detail))code='INVITATION_QUOTA';else if(/invalid.*(email|recipient|address)|(email|recipient|address).*invalid/.test(detail)||/enter a valid email address/.test(detail))code='INVITATION_RECIPIENT_INVALID';else if(/invitation links are unavailable|service url/.test(detail))code='INVITATION_URL_UNAVAILABLE';else if(/too many invitation requests/.test(detail))code='INVITATION_RATE_LIMITED';else if(/only admin|only hr|not allowed/.test(detail))code='INVITATION_NOT_ALLOWED';else if(/already pending/.test(detail))code='INVITATION_ALREADY_PENDING';else if(/email address cannot be invited/.test(detail))code='INVITATION_ACCOUNT_EXISTS';else if(/invalid invitation request|invalid request/.test(detail))code='INVITATION_REQUEST_INVALID';else if(/password|passwords do not match/.test(detail))code='INVITATION_PASSWORD_INVALID';else if(/lock|timed out|timeout/.test(detail))code='INVITATION_BUSY';else if(/invalid or expired/.test(detail))code='INVALID_INVITATION';else if(error&&error.code==='UNAUTHENTICATED')code='UNAUTHENTICATED';else code='INVITATION_ACTION_FAILED';}const failure=Error(INVITATION_FAILURE_MESSAGES_[code]);failure.code=code;failure.originalError=error;return failure;}
 function invitationMailFailure_(error){const detail=String(error&&error.message||error||'').toLowerCase();let code;if(/quota|too many times|service invoked/.test(detail))code='INVITATION_QUOTA';else if(/permission|authorization|not authorized|insufficient scope|access denied/.test(detail))code='INVITATION_MAIL_PERMISSION';else if(/invalid.*(email|recipient|address)|(email|recipient|address).*invalid/.test(detail))code='INVITATION_RECIPIENT_INVALID';else code='INVITATION_EMAIL_FAILED';const failure=Error(INVITATION_FAILURE_MESSAGES_[code]);failure.code=code;failure.originalError=error;return failure;}
 function invitationStorageWrite_(callback){try{return callback();}catch(error){const failure=Error(INVITATION_FAILURE_MESSAGES_.INVITATION_STORAGE_FAILED);failure.code='INVITATION_STORAGE_FAILED';failure.originalError=error;throw failure;}}
+function rollbackInvitationAcceptance_(employeeId,credentialId,auditId,invitation,email,organizationId,removeOrgUser){
+ const failures=[];
+ const remove=(collection,id)=>{try{if(!id)return;const sheet=spreadsheet_().getSheetByName(collection),values=sheet.getDataRange().getValues(),indexes=[];for(let index=1;index<values.length;index++)if(String(values[index][0])===id)indexes.push(index+1);for(let index=indexes.length-1;index>=0;index--)sheet.deleteRow(indexes[index]);invalidateRows_(collection);}catch(_){failures.push(collection);}};
+ remove('audit',auditId);remove('credentials',credentialId);remove('employees',employeeId);
+ try{const events=spreadsheet_().getSheetByName('notificationEvents'),notes=spreadsheet_().getSheetByName('notifications');if(events){const rows=events.getDataRange().getValues(),idColumn=SCHEMA.notificationEvents.indexOf('id'),recordColumn=SCHEMA.notificationEvents.indexOf('recordId'),removeIds=[];for(let i=1;i<rows.length;i++)if(String(rows[i][recordColumn])===employeeId)removeIds.push(String(rows[i][idColumn]));for(let i=rows.length-1;i>0;i--)if(removeIds.includes(String(rows[i][idColumn])))events.deleteRow(i+1);invalidateRows_('notificationEvents');if(notes){const notesRows=notes.getDataRange().getValues(),eventColumn=SCHEMA.notifications.indexOf('eventId'),recordColumn2=SCHEMA.notifications.indexOf('recordId');for(let i=notesRows.length-1;i>0;i--)if(String(notesRows[i][recordColumn2])===employeeId||removeIds.includes(String(notesRows[i][eventColumn])))notes.deleteRow(i+1);invalidateRows_('notifications');}}}catch(_){failures.push('notifications');}
+ try{const sheet=spreadsheet_().getSheetByName('invitations'),values=sheet.getDataRange().getValues(),index=values.findIndex((row,rowIndex)=>rowIndex>0&&String(row[0])===String(invitation.id));if(index>0)sheet.getRange(index+1,1,1,SCHEMA.invitations.length).setValues([SCHEMA.invitations.map(key=>cell_(invitation[key]??''))]);invalidateRows_('invitations');}catch(_){failures.push('invitations');}
+ if(removeOrgUser)try{removeOrganizationUser_(email,organizationId);}catch(_){failures.push('OrgUsers');}
+ if(failures.length)console.error('Invitation acceptance rollback incomplete. code=INVITATION_STORAGE_ROLLBACK_FAILED');
+ return failures.length===0;
+}
 function logInvitationFailure_(error){let source=error,depth=0;while(source&&source.originalError&&depth++<5)source=source.originalError;const code=String(error&&error.code||'INVITATION_ACTION_FAILED'),name=String(source&&source.name||'Error').replace(/[^A-Za-z0-9_.-]/g,'_').slice(0,80),message=safeRegistrationExceptionMessage_(source&&source.message||source);console.error('Invitation failure code='+code+' exception='+name+' message='+message);}
 function invitationToken_(){
  const token=[Utilities.getUuid(),Utilities.getUuid(),Utilities.getUuid()].join('').replace(/-/g,'').toLowerCase();
@@ -86,6 +105,14 @@ function invitationPublicLimit_(action,token,email){
 }
 function invitationPayload_(p,keys,message){
  require_(p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).every(key=>keys.includes(key)),message||'Invalid invitation request.');
+}
+function invitationFrontendBase_(value){
+ if(typeof value!=='string')return '';
+ const origin=value.trim().replace(/\/+$/,'');
+ if(origin==='https://teampulse-multiple-org.vercel.app')return origin;
+ const local=/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::(\d{1,5}))?$/i.exec(origin);
+ const port=local&&local[1]?Number(local[1]):null;
+ return local&&(port===null||port>=1&&port<=65535)?origin:'';
 }
 function invitationError_(){const error=new Error(invitationInvalidMessage_);error.code='INVALID_INVITATION';return error;}
 function findInvitationByToken_(token){
@@ -142,15 +169,20 @@ function invitationEmailHtml_(invitation,inviter,companyName,url){
   </div>
  </div>`;
 }
-function sendInvitationEmail_(invitation,token,user){
+function invitationAcceptUrl_(token,frontendBase){
+ const frontend=invitationFrontendBase_(frontendBase);
+ if(frontend)return frontend+'/accept-invitation?token='+encodeURIComponent(token);
+ let serviceUrl;try{serviceUrl=PropertiesService.getScriptProperties().getProperty('INVITATION_BASE_URL')||ScriptApp.getService().getUrl();}catch(error){const unavailable=Error('Invitation links are unavailable.');unavailable.code='INVITATION_URL_UNAVAILABLE';unavailable.originalError=error;throw unavailable;}
+ if(!(typeof serviceUrl==='string'&&/^https:\/\//i.test(serviceUrl))){const unavailable=Error('Invitation links are unavailable.');unavailable.code='INVITATION_URL_UNAVAILABLE';throw unavailable;}
+ const separator=serviceUrl.includes('?')?'&':'?';return serviceUrl+separator+'page=accept-invitation&token='+encodeURIComponent(token);
+}
+function sendInvitationEmail_(invitation,token,user,frontendBase){
  try{
   if(typeof MailApp.getRemainingDailyQuota==='function'&&MailApp.getRemainingDailyQuota()<1){const quota=Error('Daily email quota is exhausted.');quota.code='INVITATION_QUOTA';throw quota;}
-  let serviceUrl;try{serviceUrl=PropertiesService.getScriptProperties().getProperty('INVITATION_BASE_URL')||ScriptApp.getService().getUrl();}catch(error){const unavailable=Error('Invitation links are unavailable.');unavailable.code='INVITATION_URL_UNAVAILABLE';unavailable.originalError=error;throw unavailable;}
-  if(!(typeof serviceUrl==='string'&&/^https:\/\//i.test(serviceUrl))){const unavailable=Error('Invitation links are unavailable.');unavailable.code='INVITATION_URL_UNAVAILABLE';throw unavailable;}
-  const separator=serviceUrl.includes('?')?'&':'?',url=serviceUrl+separator+'page=accept-invitation&token='+encodeURIComponent(token);
+  const url=invitationAcceptUrl_(token,frontendBase);
   const inviter=rows_('employees').find(employee=>employee.id===user.id),companyName=invitationCompanyName_();
   const body='Hello '+invitation.employeeName+',\n\n'+(inviter?inviter.name:'Your TeamPulse administrator')+' invited you to join '+companyName+' on TeamPulse.\n\nAccept invitation and join TeamPulse: '+url+'\n\nThis invitation expires in 7 days. Ignore this email if it was not meant for you.';
-  MailApp.sendEmail({to:invitation.email,subject:'Invitation to join TeamPulse - '+companyName,body,htmlBody:invitationEmailHtml_(invitation,inviter?inviter.name:'Your TeamPulse administrator',companyName,url),name:'TeamPulse'});
+  sendEmailUnlocked_({to:invitation.email,subject:'Invitation to join TeamPulse - '+companyName,body,htmlBody:invitationEmailHtml_(invitation,inviter?inviter.name:'Your TeamPulse administrator',companyName,url),name:'TeamPulse'});
  }catch(error){
   try{audit_(user.id,'invitationEmailFailed',invitation.id);}catch(auditError){}
   const failure=error&&['INVITATION_QUOTA','INVITATION_URL_UNAVAILABLE'].includes(error.code)?invitationFailure_(error):invitationMailFailure_(error);throw failure;
@@ -158,7 +190,7 @@ function sendInvitationEmail_(invitation,token,user){
 }
 function inviteEmployee_(user,p){
  require_(['Admin','HR'].includes(user.role),'Only Admin and HR can invite employees.');
- invitationPayload_(p,['employeeName','email','department','designation','role']);
+ invitationPayload_(p,['employeeName','email','department','designation','role','invitationBaseUrl']);
  const email=email_(p.email);
  invitationActionLimit_('invite',user,email);
  require_(user.role==='Admin'||['Employee','Team Leader'].includes(p.role),'Only Admin can invite HR or Admin.');
@@ -174,11 +206,11 @@ function inviteEmployee_(user,p){
  const token=invitationToken_();
  invitation.tokenHash=digest_(token);
  invitationStorageWrite_(()=>{appendRaw_('invitations',invitation);audit_(user.id,'inviteEmployee',invitation.id);});
- sendInvitationEmail_(invitation,token,user);
+ sendInvitationEmail_(invitation,token,user,p.invitationBaseUrl);
  return {invitation:publicInvitation_(invitation)};
 }
 function invitationForManager_(user,p,action){
- invitationPayload_(p,['id'],'Invalid invitation request.');
+ invitationPayload_(p,action==='resend'?['id','invitationBaseUrl']:['id'],'Invalid invitation request.');
  require_(typeof p.id==='string'&&p.id.length>0&&p.id.length<=100,'Invitation not found.');
  const invitation=rows_('invitations').find(row=>row.id===p.id);
  require_(invitation,'Invitation not found.');
@@ -194,7 +226,7 @@ function resendInvitation_(user,p){
  const now=new Date(),token=invitationToken_();
  invitation.status='Invited';invitation.tokenHash=digest_(token);invitation.expires=new Date(now.getTime()+invitationDaysValid_*86400000).toISOString();
  invitationStorageWrite_(()=>{updateRaw_('invitations',invitation);audit_(user.id,'resendInvitation',invitation.id);});
- sendInvitationEmail_(invitation,token,user);
+ sendInvitationEmail_(invitation,token,user,p.invitationBaseUrl);
  return {invitation:publicInvitation_(invitation)};
 }
 function cancelInvitation_(user,p){
@@ -203,6 +235,24 @@ function cancelInvitation_(user,p){
  require_(invitation.status==='Invited','Only pending invitations can be cancelled.');
  invitation.status='Cancelled';invitation.tokenHash='';invitationStorageWrite_(()=>{updateRaw_('invitations',invitation);audit_(user.id,'cancelInvitation',invitation.id);});
  return {invitation:publicInvitation_(invitation)};
+}
+function deleteInvitation_(user,p){
+ require_(['Admin','HR'].includes(user.role),'Only Admin and HR can delete invitations.');
+ invitationPayload_(p,['id'],'Invalid invitation request.');
+ require_(typeof p.id==='string'&&p.id.length>0&&p.id.length<=100,'Invitation not found.');
+ invitationActionLimit_('delete',user);
+ let invitation=rows_('invitations').find(row=>row.id===p.id);
+ require_(invitation,'Invitation not found.');
+ invitation=expireInvitation_(invitation,Date.now());
+ require_(['Cancelled','Expired'].includes(invitation.status),'Only cancelled or expired invitations can be deleted.');
+ invitationStorageWrite_(()=>{
+  const sheet=spreadsheet_().getSheetByName('invitations');require_(sheet,'Invitations sheet is missing.');
+  const values=sheet.getDataRange().getValues(),idColumn=SCHEMA.invitations.indexOf('id'),matches=[];
+  for(let index=1;index<values.length;index++)if(String(values[index][idColumn])===p.id)matches.push(index+1);
+  require_(matches.length===1,'Invitation not found.');
+  sheet.deleteRow(matches[0]);invalidateRows_('invitations');audit_(user.id,'deleteInvitation',invitation.id);
+ });
+ return {success:true,id:invitation.id};
 }
 function getInvitation_(p){
  invitationPayload_(p,['token']);
@@ -214,10 +264,10 @@ function getInvitation_(p){
  const current=expireInvitation_(invitation,Date.now());
  if(current.status!=='Invited')throw invitationError_();
  audit_('public','viewInvitation',current.id);
- const branding=tenantBranding_();return {companyName:branding.name,logo:branding.logo};
+ const branding=tenantBranding_();return {companyName:branding.name,logo:branding.logo,employeeName:current.employeeName,email:current.email,designation:current.designation};
 }
 function acceptInvitation_(p){
- invitationPayload_(p,['token','newPassword','confirmPassword']);
+ invitationPayload_(p,['token','newPassword','confirmPassword','employeeName','designation','dateOfBirth']);
  const token=typeof p.token==='string'?p.token:'';
  invitationPublicLimit_('accept',token);
  const invitation=findInvitationByToken_(token);
@@ -228,11 +278,19 @@ function acceptInvitation_(p){
  const email=String(current.email).trim().toLowerCase();
  if(rows_('employees').some(employee=>String(employee.email).trim().toLowerCase()===email)||rows_('credentials').some(credential=>String(credential.email).trim().toLowerCase()===email))throw invitationError_();
  require_(['Employee','Team Leader','HR','Admin'].includes(current.role),invitationInvalidMessage_);
+ const employeeName=String(p.employeeName||'').trim(),designation=String(p.designation||'').trim(),dateOfBirth=String(p.dateOfBirth||'').trim();
+ require_(employeeName.length>=2&&employeeName.length<=150,'Enter a valid full name.');
+ require_(designation.length>=2&&designation.length<=150,'Enter a valid position.');
+ require_(/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)&&!isNaN(Date.parse(dateOfBirth))&&new Date(dateOfBirth+'T00:00:00Z').toISOString().slice(0,10)===dateOfBirth,'Enter a valid date of birth.');
+ const birthday=new Date(dateOfBirth+'T00:00:00Z'),todayText=Utilities.formatDate(new Date(now),'Asia/Kolkata','yyyy-MM-dd'),todayDate=new Date(todayText+'T00:00:00Z');
+ require_(dateOfBirth<=todayText,'Date of birth cannot be in the future.');
+ let age=todayDate.getUTCFullYear()-birthday.getUTCFullYear();const anniversary=new Date(todayDate.getUTCFullYear(),birthday.getUTCMonth(),birthday.getUTCDate());if(todayDate<anniversary)age--;require_(age>=18,'You must be at least 18 years old.');
  password_(p.newPassword);
  require_(p.newPassword===p.confirmPassword,'Passwords do not match.');
- const created=new Date(now).toISOString(),employee={id:Utilities.getUuid(),name:current.employeeName,email,role:current.role,department:current.department,designation:current.designation,status:'Active',created,joiningDate:Utilities.formatDate(new Date(now),'Asia/Kolkata','yyyy-MM-dd'),phone:'',photo:'',employeeCode:'',reportingManagerId:''};
- let passwordHash,sessionToken;invitationStorageWrite_(()=>{ensureOrganizationUser_(email,requestOrganization_.id);passwordHash=hashPassword_(p.newPassword);sessionToken=invitationToken_();append_('employees',employee);append_('credentials',{id:Utilities.getUuid(),employeeId:employee.id,email,passwordHash,failedAttempts:0,lockedUntil:'',created,lastLogin:''});const sessionHash=digest_(sessionToken),sessionExpires=new Date(now+SESSION_IDLE_TIMEOUT_MS).toISOString();append_('sessions',{id:Utilities.getUuid(),employeeId:employee.id,tokenHash:sessionHash,expires:sessionExpires,revoked:'',created});indexTenantSession_(sessionHash,requestOrganization_.id,sessionExpires,'session');current.status='Accepted';current.acceptedAt=created;current.tokenHash='';updateRaw_('invitations',current);audit_(employee.id,'acceptInvitation',current.id);});
- return {token:sessionToken,user:publicUser_(employee),db:state_(employee),branding:tenantBranding_()};
+ const created=new Date(now).toISOString(),employee={id:Utilities.getUuid(),name:employeeName,email,role:current.role,department:current.department,designation,status:'Active',created,joiningDate:Utilities.formatDate(new Date(now),'Asia/Kolkata','yyyy-MM-dd'),phone:'',photo:'',employeeCode:'',reportingManagerId:'',dateOfBirth},credentialId=Utilities.getUuid(),auditRecord={id:Utilities.getUuid(),actor:employee.id,action:'acceptInvitation',target:current.id,created},originalInvitation={...current};
+ const mappingRows=masterRows_('OrgUsers').filter(row=>String(row.email).trim().toLowerCase()===email);require_(mappingRows.length<=1,'Email is assigned to multiple organizations.');if(mappingRows.length)require_(String(mappingRows[0].organizationId)===requestOrganization_.id,'Email is already assigned to another organization.');const removeOrgUser=mappingRows.length===0;
+ try{invitationStorageWrite_(()=>{ensureOrganizationUser_(email,requestOrganization_.id);const passwordHash=hashPassword_(p.newPassword);append_('employees',employee);append_('credentials',{id:credentialId,employeeId:employee.id,email,passwordHash,failedAttempts:0,lockedUntil:'',created,lastLogin:''});current.status='Accepted';current.acceptedAt=created;current.tokenHash='';updateRaw_('invitations',current);append_('audit',auditRecord);});return {user:publicUser_(employee,employee),db:state_(employee),branding:tenantBranding_()};}
+ catch(error){rollbackInvitationAcceptance_(employee.id,credentialId,auditRecord.id,originalInvitation,email,requestOrganization_.id,removeOrgUser);throw error;}
 }
 
 const resetRequestMessage_='If an eligible account matches this email, a 6-digit password reset code will be sent. Check your inbox and spam folder. You can request another code after 60 seconds.';
@@ -321,7 +379,7 @@ function requestPasswordReset_(p){
   try{
    require_(MailApp.getRemainingDailyQuota()>0,'Email unavailable');
    const htmlBody=passwordResetOtpHtml_(otp);
-   MailApp.sendEmail({to:email,subject:'TeamPulse - Password Reset OTP',body:'Your TeamPulse password reset code is '+otp+'. It expires in 5 minutes and can only be used once. If you did not request this, ignore this email. Never share this code.',htmlBody,name:'TeamPulse | Sawai Associates'});
+   sendEmailUnlocked_({to:email,subject:'TeamPulse - Password Reset OTP',body:'Your TeamPulse password reset code is '+otp+'. It expires in 5 minutes and can only be used once. If you did not request this, ignore this email. Never share this code.',htmlBody,name:'TeamPulse | Sawai Associates'});
   }catch(error){updateRaw_('passwordResets',{...record,usedAt:new Date().toISOString()});console.error('Password reset OTP email delivery unavailable.');}
   return {message:resetRequestMessage_};
   }catch{console.error('Password reset request temporarily unavailable.');return {message:resetRequestMessage_};}
@@ -371,7 +429,7 @@ function resetPassword_(p){
  revokeSessions_(employee.id);
  updateRaw_('credentials',{...credential,passwordHash:hash,failedAttempts:0,lockedUntil:''});
  try{audit_(employee.id,'passwordReset',employee.id);}catch{console.error('Password reset audit unavailable.');}
- try{MailApp.sendEmail({to:credential.email,subject:'TeamPulse - Your Password Was Reset',body:'Your TeamPulse password was reset successfully. All previous sessions have been signed out. If you did not make this change, contact your administrator immediately. No password is included in this email.',name:'TeamPulse | Sawai Associates'});}catch{console.error('Password reset confirmation email unavailable.');}
+ try{sendEmailUnlocked_({to:credential.email,subject:'TeamPulse - Your Password Was Reset',body:'Your TeamPulse password was reset successfully. All previous sessions have been signed out. If you did not make this change, contact your administrator immediately. No password is included in this email.',name:'TeamPulse | Sawai Associates'});}catch{console.error('Password reset confirmation email unavailable.');}
  return {message:'Your password has been reset. Sign in with your new password.'};
 }
 // Owner-run additive migration only. Does not provision Admins or modify existing credentials.

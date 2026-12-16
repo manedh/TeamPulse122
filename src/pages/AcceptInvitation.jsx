@@ -1,56 +1,31 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {Eye,EyeOff,Check,Users,Heart,TrendingUp} from 'lucide-react';
 import {request,setSession} from '../data/client.js';
 import {usePreferences} from '../components/PreferencesProvider.jsx';
 
 const invalidMessage='This invitation link is invalid or expired. Request a new invitation.';
-export default function AcceptInvitation({initialToken=''}){
- const {t}=usePreferences();
- const tokenRef=useRef('');
- const [invitation,setInvitation]=useState(null),[invalid,setInvalid]=useState(false),[error,setError]=useState(''),[reference,setReference]=useState(''),[busy,setBusy]=useState(false),[password,setPassword]=useState('');
- useEffect(()=>{
-  const token=initialToken||new URLSearchParams(window.location.search).get('token')||window.location.hash.slice(1);
-  tokenRef.current=token;
-  const cleanUrl=new URL(window.location.href);cleanUrl.searchParams.delete('token');cleanUrl.hash='';window.history.replaceState(window.history.state,'',cleanUrl.pathname+cleanUrl.search);
-  if(!token){setInvalid(true);setReference('INVALID_INVITATION');return;}
-  let active=true;
-  request('getInvitation',{token}).then(result=>{if(active)setInvitation(result);}).catch(cause=>{
-   if(!active)return;
-   if(cause.code==='INVALID_INVITATION')setInvalid(true);
-   else setError(cause.message);
-   setReference(cause.code||'');
-  });
-  return()=>{active=false;};
- },[]);
- async function accept(event){
-  event.preventDefault();if(busy||!invitation)return;
-  const values=Object.fromEntries(new FormData(event.currentTarget));
-  setBusy(true);setError('');setReference('');
-  try{
-   if(values.newPassword!==values.confirmPassword)throw Error('Passwords do not match.');
-   if(values.newPassword.length<12||new TextEncoder().encode(values.newPassword).length>72)throw Error('Password must contain at least 12 characters and at most 72 UTF-8 bytes.');
-   const result=await request('acceptInvitation',{token:tokenRef.current,newPassword:values.newPassword,confirmPassword:values.confirmPassword});
-   tokenRef.current='';
-   setSession(result.token);
-   const dashboard=new URL(window.location.href);dashboard.searchParams.delete('token');dashboard.searchParams.set('page','invitation-dashboard');dashboard.hash='';
-   window.location.replace(dashboard.toString());
-  }catch(cause){
-   if(cause.code==='INVALID_INVITATION'){tokenRef.current='';setInvitation(null);setInvalid(true);}
-   else setError(cause.message);
-   setReference(cause.code||'');
-  }finally{setBusy(false);}
- }
- const bytes=new TextEncoder().encode(password).length;
- return <div className="recoverypage"><section className="authbox">
-  <div className="authrecovery-brand"><span className="invitation-brand-logo">{invitation?.logo?<img src={invitation.logo} alt={t('{name} logo',{name:invitation.companyName})}/>:<span aria-hidden="true">{String(invitation?.companyName||'TeamPulse').trim().split(/\s+/).map(part=>part[0]).slice(0,2).join('').toUpperCase()}</span>}</span><strong>{invitation?.companyName||'TeamPulse'}</strong></div>
-  <div className="eyebrow">{t('TEAMPULSE INVITATION')}</div><h2>{t('Accept your invitation')}</h2>
-  {invitation&&<><p>{t('Join {companyName} on TeamPulse.',{companyName:invitation.companyName})}</p><form onSubmit={accept}>
-   <label>{t('New password')}<input autoFocus name="newPassword" type="password" autoComplete="new-password" required minLength="12" maxLength="72" value={password} onChange={event=>setPassword(event.target.value)}/></label>
-   <label>{t('Confirm password')}<input name="confirmPassword" type="password" autoComplete="new-password" required minLength="12" maxLength="72"/></label>
-   <p className="authhint">{t('At least 12 characters and no more than 72 UTF-8 bytes.')} · {bytes}/72 {t('UTF-8 bytes')}</p>
-   <button className="primary" disabled={busy}>{t(busy?'Please wait...':'Accept invitation and join TeamPulse')}</button>
-  </form></>}
-  {invalid&&<p className="error" role="alert">{t(invalidMessage)}{reference&&<><br/>{t('Reference: {code}',{code:reference})}</>}</p>}
-  {error&&<p className="error" role="alert">{t(error)}{reference&&<><br/>{t('Reference: {code}',{code:reference})}</>}</p>}
-  {!invitation&&!invalid&&!error&&<p className="authhint" role="status">{t('Checking your invitation...')}</p>}
- </section></div>;
+export default function AcceptInvitation({initialToken='',initialLoginUrl=''}){
+ const {t}=usePreferences();const tokenRef=useRef('');
+ const [invitation,setInvitation]=useState(null),[invalid,setInvalid]=useState(false),[error,setError]=useState(''),[reference,setReference]=useState(''),[busy,setBusy]=useState(false),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[show,setShow]=useState(false),[success,setSuccess]=useState(false),[termsAccepted,setTermsAccepted]=useState(false),[termsError,setTermsError]=useState(false);
+ useEffect(()=>{const token=initialToken||new URLSearchParams(window.location.search).get('token')||window.location.hash.slice(1);tokenRef.current=token;const cleanUrl=new URL(window.location.href);cleanUrl.searchParams.delete('token');cleanUrl.hash='';window.history.replaceState(window.history.state,'',cleanUrl.pathname+cleanUrl.search);if(!token){setInvalid(true);setReference('INVALID_INVITATION');return;}let active=true;request('getInvitation',{token}).then(result=>{if(active)setInvitation(result);}).catch(cause=>{if(!active)return;if(cause.code==='INVALID_INVITATION')setInvalid(true);else setError(cause.message);setReference(cause.code||'');});return()=>{active=false;};},[]);
+ const bytes=new TextEncoder().encode(password).length,match=Boolean(confirm)&&password===confirm;
+ async function accept(event){event.preventDefault();if(busy||!invitation)return;if(!termsAccepted){setTermsError(true);return;}const values=Object.fromEntries(new FormData(event.currentTarget));setBusy(true);setError('');setReference('');try{if(values.newPassword!==values.confirmPassword)throw Error('Passwords do not match.');if(values.newPassword.length<12||new TextEncoder().encode(values.newPassword).length>72)throw Error('Password must contain at least 12 characters and at most 72 UTF-8 bytes.');await request('acceptInvitation',{token:tokenRef.current,newPassword:values.newPassword,confirmPassword:values.confirmPassword,employeeName:values.employeeName,designation:values.designation,dateOfBirth:values.dateOfBirth});tokenRef.current='';setSession('');setSuccess(true);const login=new URL(initialLoginUrl||'/',window.location.origin);login.search='';login.searchParams.set('email',String(invitation.email||'').trim().toLowerCase());login.hash='';window.setTimeout(()=>window.location.replace(login.toString()),1300);}catch(cause){if(cause.code==='INVALID_INVITATION'){tokenRef.current='';setInvitation(null);setInvalid(true);}else setError(cause.message);setReference(cause.code||'');}finally{setBusy(false);}}
+ return <main className="invite-page"><div className="invite-orb invite-orb-one"/><div className="invite-orb invite-orb-two"/><div className="invite-orb invite-orb-three"/><section className="invite-card">
+  <aside className="invite-story"><div className="invite-brand"><span className="invite-mark">{invitation?.logo?<img src={invitation.logo} alt=""/>:'T'}</span><strong>{invitation?.companyName||'TeamPulse'}</strong></div><span className="eyebrow">{t('TEAM PULSE')}</span><h1>{t('Welcome to the team! 👋')}</h1><p>{t('A shared space to do great work, together.')}</p><ul><li><Users size={17}/>{t('Stay connected with your team')}</li><li><TrendingUp size={17}/>{t('Keep your work moving forward')}</li><li><Heart size={17}/>{t('Celebrate every milestone')}</li></ul><small>{t('People. Progress. Together.')}</small></aside>
+  <div className="invite-form-panel"><div className="invite-mobilebrand"><span className="invite-mark">{invitation?.logo?<img src={invitation.logo} alt=""/>:'T'}</span><strong>{invitation?.companyName||'TeamPulse'}</strong></div><span className="eyebrow">{t('TEAMPULSE INVITATION')}</span><h2>{t('Create your account')}</h2>{invitation&&<p>{t('Join {companyName} on TeamPulse.',{companyName:invitation.companyName})}</p>}
+   {success&&<p className="invite-success" role="status">✅ {t('Account created successfully!')}<small>{t('Taking you to login...')}</small></p>}
+   {invitation&&!success&&<form className="invite-form" onSubmit={accept}>
+    <label>{t('Full name')}<input autoFocus name="employeeName" defaultValue={invitation.employeeName||''} required minLength="2" maxLength="150" autoComplete="name"/></label>
+    <label>{t('Email')}<input name="email" type="email" value={invitation.email||''} readOnly aria-readonly="true"/></label>
+    <label>{t('Position')}<input name="designation" defaultValue={invitation.designation||''} required minLength="2" maxLength="150"/></label>
+    <label>{t('Date of birth')}<input name="dateOfBirth" type="date" required max={new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'})} onChange={event=>{const value=event.target.value;if(!value)return;const [y,m,d]=value.split('-').map(Number),now=new Date(),today=new Date(Date.UTC(Number(new Intl.DateTimeFormat('en',{timeZone:'Asia/Kolkata',year:'numeric'}).format(now)),Number(new Intl.DateTimeFormat('en',{timeZone:'Asia/Kolkata',month:'numeric'}).format(now))-1,Number(new Intl.DateTimeFormat('en',{timeZone:'Asia/Kolkata',day:'numeric'}).format(now))));let age=today.getUTCFullYear()-y;if(today.getUTCMonth()<m-1||today.getUTCMonth()===m-1&&today.getUTCDate()<d)age--;event.target.setCustomValidity(value>today.toISOString().slice(0,10)?t('Date of birth cannot be in the future.'):age<18?t('You must be at least 18 years old.'):'');}}/></label>
+    <label>{t('Password')}<div className="invite-password"><input name="newPassword" type={show?'text':'password'} required minLength="12" maxLength="72" autoComplete="new-password" value={password} onChange={event=>setPassword(event.target.value)}/><button type="button" aria-label={t(show?'Hide password':'Show password')} onClick={()=>setShow(!show)}>{show?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>
+    <label>{t('Confirm password')}<input name="confirmPassword" type={show?'text':'password'} required minLength="12" maxLength="72" autoComplete="new-password" value={confirm} onChange={event=>setConfirm(event.target.value)}/></label>
+    <p className="invite-password-hint">{t('At least 12 characters and no more than 72 UTF-8 bytes.')} · {bytes}/72 {t('UTF-8 bytes')} {confirm&&<span className={match?'invite-match':'invite-no-match'}>{match?<><Check size={14}/>{t('Passwords match')}</>:t('Passwords do not match.')}</span>}</p>
+     <label className="invite-terms"><input type="checkbox" checked={termsAccepted} onChange={event=>{setTermsAccepted(event.target.checked);if(event.target.checked)setTermsError(false);}}/><span>{t('I agree to the')} <a href="/terms" target="_blank" rel="noopener noreferrer" onClick={event=>event.stopPropagation()}>{t('Terms')}</a> {t('and')} <a href="/privacy" target="_blank" rel="noopener noreferrer" onClick={event=>event.stopPropagation()}>{t('Privacy Policy')}</a>.</span></label>{termsError&&<p className="invite-terms-error" role="alert">{t('Accept the Terms and Privacy Policy to continue.')}</p>}
+     {error&&<p className="error" role="alert">{t(error)}{reference&&<><br/>{t('Reference: {code}',{code:reference})}</>}</p>}<button className="primary invite-submit" disabled={busy}>{t(busy?'Please wait...':'Create your account')}</button>
+   </form>}
+   {invalid&&<p className="error" role="alert">{t(invalidMessage)}{reference&&<><br/>{t('Reference: {code}',{code:reference})}</>}</p>}{error&&!invitation&&<p className="error" role="alert">{t(error)}{reference&&<><br/>{t('Reference: {code}',{code:reference})}</>}</p>}{!invitation&&!invalid&&!error&&<p className="authhint" role="status">{t('Checking your invitation...')}</p>}
+  </div>
+ </section></main>;
 }

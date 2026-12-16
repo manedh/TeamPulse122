@@ -8,13 +8,21 @@
       "maxDuration": 60
     }
   },
-  "rewrites": [
+  "redirects": [
     {
-      "source": "/reset-password",
-      "destination": "/index.html"
+      "source": "/policies",
+      "destination": "/refund",
+      "permanent": false
     },
     {
-      "source": "/accept-invitation",
+      "source": "/super-admin",
+      "destination": "/",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/(.*)",
       "destination": "/index.html"
     }
   ],

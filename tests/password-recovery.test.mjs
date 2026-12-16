@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import vm from 'node:vm';
 import fs from 'node:fs';
+import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import {backend,password} from './helpers/backend.mjs';
 
@@ -94,10 +95,10 @@ test('recovery sheet migration appends OTP columns and preserves legacy rows and
 
 test('recovery route no longer reads reset-link fragments and renders the OTP request flow',async t=>{
  const main=fs.readFileSync('src/main.jsx','utf8');assert.match(main,/PasswordRecovery onBack/);assert.doesNotMatch(main,/recoveryToken|location\.hash/);
- const config=JSON.parse(fs.readFileSync('vercel.json','utf8'));assert.ok(config.rewrites.some(r=>r.source==='/reset-password'&&r.destination==='/index.html'));
+ const config=JSON.parse(fs.readFileSync('vercel.json','utf8'));assert.ok(config.rewrites.some(r=>r.source==='/(.*)'&&r.destination==='/index.html'));
  const login=fs.readFileSync('src/pages/Login.jsx','utf8');assert.match(login,/Forgot password\?/);assert.doesNotMatch(login,/result\.exists/);
  const React=await import('react'),{renderToStaticMarkup}=await import('react-dom/server'),{createServer}=await import('vite');
- globalThis.sessionStorage={getItem:()=>null};const server=await createServer({server:{middlewareMode:true},appType:'custom'});t.after(async()=>{await server.close();delete globalThis.sessionStorage;});
+ globalThis.sessionStorage={getItem:()=>null};const server=await createServer({configFile:false,envDir:false,root:process.cwd(),server:{middlewareMode:true},appType:'custom',resolve:{alias:{'@organization-api':path.join(process.cwd(),'src/data/organizationApi.real.js')}},optimizeDeps:{noDiscovery:true,include:[]}});t.after(async()=>{await server.close();delete globalThis.sessionStorage;});
  const {default:Screen}=await server.ssrLoadModule('/src/pages/PasswordRecovery.jsx');
  const markup=renderToStaticMarkup(React.createElement(Screen,{email:'user@example.test',onBack(){}}));
  assert.match(markup,/user@example\.test/);assert.match(markup,/Send reset code/);assert.match(markup,/Forgot your password/);assert.doesNotMatch(markup,/reset link/i);

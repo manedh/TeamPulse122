@@ -1,5 +1,5 @@
 import React,{useCallback,useEffect,useMemo,useState} from 'react';
-import {ArrowDown,ArrowLeft,ArrowUp,Building2,ChevronLeft,ChevronRight,Download,Search,X} from 'lucide-react';
+import {ArrowDown,ArrowLeft,ArrowUp,Building2,Check,ChevronLeft,ChevronRight,Download,Eye,EyeOff,Search,X} from 'lucide-react';
 import {useOrganization} from '../components/OrganizationProvider.jsx';
 import {usePreferences} from '../components/PreferencesProvider.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
@@ -7,6 +7,7 @@ import {
  changeSuperAdminOrganizationStatus,getSuperAdminRole,listPlatformAuditLog,listSuperAdminOrganizations,platformAdminLogin,platformAdminLogout,resetDemoData,retrySuperAdminOrganizationProvisioning,updateSuperAdminPlan
 } from '@organization-api';
 import {getSuperAdminAllowedStatuses,serializePlatformAuditCsv} from '../utils/superAdmin.js';
+import sawaiLogo from '../assets/sawai-logo.png';
 import '../styles/superAdmin.css';
 
 const pageSize=8;
@@ -85,7 +86,7 @@ export default function SuperAdmin(){
  const [auditTo,setAuditTo]=useState('');
  const [savingPlan,setSavingPlan]=useState(false);
  const [resettingDemo,setResettingDemo]=useState(false);
- const [platformAdmin,setPlatformAdmin]=useState(null),[platformChecked,setPlatformChecked]=useState(demoBuild),[loginEmail,setLoginEmail]=useState(''),[loginPassword,setLoginPassword]=useState(''),[loginBusy,setLoginBusy]=useState(false);
+ const [platformAdmin,setPlatformAdmin]=useState(null),[platformChecked,setPlatformChecked]=useState(demoBuild),[loginEmail,setLoginEmail]=useState(''),[loginPassword,setLoginPassword]=useState(''),[loginBusy,setLoginBusy]=useState(false),[loginShowPassword,setLoginShowPassword]=useState(false),[loginSuccess,setLoginSuccess]=useState(false);
  const authorized=demoBuild?superAdminPreview:Boolean(platformAdmin);
 
  useEffect(()=>{if(demoBuild)return;let mounted=true;getSuperAdminRole().then(admin=>{if(mounted)setPlatformAdmin(admin);}).finally(()=>{if(mounted)setPlatformChecked(true);});return()=>{mounted=false;};},[]);
@@ -115,7 +116,7 @@ export default function SuperAdmin(){
   }
  },[authorized,loadData]);
 
- async function signIn(event){event.preventDefault();if(loginBusy)return;setLoginBusy(true);setError('');try{const admin=await platformAdminLogin(loginEmail,loginPassword);setPlatformAdmin(admin);setLoginPassword('');}catch(failure){setError(failure.message);}finally{setLoginBusy(false);}}
+ async function signIn(event){event.preventDefault();if(loginBusy)return;setLoginBusy(true);setError('');try{const admin=await platformAdminLogin(loginEmail.trim().toLowerCase(),loginPassword);setLoginPassword('');setLoginSuccess(true);window.setTimeout(()=>setPlatformAdmin(admin),850);}catch{setError('Invalid email or password');}finally{setLoginBusy(false);}}
  async function signOut(){try{await platformAdminLogout();}finally{setPlatformAdmin(null);setOrganizations([]);setAuditRows([]);setLoaded(false);}}
 
  useEffect(()=>{
@@ -255,7 +256,22 @@ export default function SuperAdmin(){
  const preview=pendingAction?emailPreview(pendingAction.org,pendingAction.status,reason,t):null;
 
  if(!demoBuild&&!platformChecked)return <main className="orgadmin-page superadmin-page"><section className="orgadmin-gate" role="status"><h1>{t('Checking platform session...')}</h1></section></main>;
- if(!demoBuild&&!platformAdmin)return <main className="orgadmin-page superadmin-page"><section className="orgadmin-gate superadmin-not-authorized" role="status"><Building2 size={22}/><h1>{t('Not authorized')}</h1><p>{t('Sign in with a Platform Admin account to continue.')}</p>{error&&<p role="alert" className="error">{t(error)}</p>}<form className="superadmin-login-form" onSubmit={signIn}><label>{t('Platform Admin email')}<input type="email" autoComplete="username" required value={loginEmail} onChange={event=>setLoginEmail(event.target.value)}/></label><label>{t('Password')}<input type="password" autoComplete="current-password" required value={loginPassword} onChange={event=>setLoginPassword(event.target.value)}/></label><button className="primary" disabled={loginBusy}>{t(loginBusy?'Signing in...':'Sign in')}</button></form></section></main>;
+ if(!demoBuild&&!platformAdmin)return <main className="platform-login-page">
+  <section className="platform-login-card" aria-labelledby="platform-login-title">
+   <div className="platform-login-brand"><span className="platform-login-logo-badge"><img src={sawaiLogo} alt="Sawai Associates logo"/></span><span>Sawai Associates</span></div>
+   <div className="platform-login-heading"><h1 id="platform-login-title">{t('Platform Admin')}</h1><p>{t('Secure access')}</p></div>
+   {loginSuccess?<div className="platform-login-success" role="status"><span className="platform-login-check"><Check size={30}/></span></div>:<>
+    {error&&<p className="platform-login-error" role="alert">{t(error)}</p>}
+    <form className="platform-login-form" onSubmit={signIn} noValidate>
+     <label className="platform-login-label" htmlFor="platform-admin-email">{t('Email')}</label>
+     <div className="platform-login-input-wrap"><input id="platform-admin-email" type="email" autoComplete="username" required maxLength="254" value={loginEmail} onChange={event=>setLoginEmail(event.target.value)}/></div>
+     <label className="platform-login-label" htmlFor="platform-admin-password">{t('Password')}</label>
+     <div className="platform-login-input-wrap"><input id="platform-admin-password" type={loginShowPassword?'text':'password'} autoComplete="current-password" required value={loginPassword} onChange={event=>setLoginPassword(event.target.value)}/><button className="platform-login-eye" type="button" aria-label={t(loginShowPassword?'Hide password':'Show password')} onClick={()=>setLoginShowPassword(value=>!value)}>{loginShowPassword?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>
+     <button className="platform-login-submit" type="submit" disabled={loginBusy||!loginEmail.trim()||!loginPassword}>{loginBusy?<><span className="platform-login-spinner" aria-hidden="true"/>{t('Logging in...')}</>:t('Login')}</button>
+    </form>
+   </>}
+  </section>
+ </main>;
 
  return <main className="orgadmin-page superadmin-page">
   <div className="orgadmin-top">

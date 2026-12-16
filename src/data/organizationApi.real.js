@@ -7,9 +7,9 @@ export function clearOrganizationSession(){}
 export async function resetDemoData(){throw new Error('Demo data is available only in the demo build.');}
 export async function registerOrganization(details){return request('registerOrganization',details);}
 export async function updateOrganization(){throw new Error('Organization settings are unavailable.');}
-export async function listMeetings(){return [];}
-export async function saveMeeting(){throw new Error('Meeting changes are unavailable.');}
-export async function deleteMeeting(){throw new Error('Meeting changes are unavailable.');}
+export async function listMeetings(){return request('listMeetings');}
+export async function saveMeeting(_organizationId,meeting){return request('saveMeeting',{meeting});}
+export async function deleteMeeting(_organizationId,meetingId){return request('deleteMeeting',{id:meetingId});}
 export async function setOrganizationStatus(){throw new Error('Organization status changes require the Platform Admin console.');}
 export async function setActiveOrganization(){throw new Error('Organization switching requires an organization session.');}
 export function getOrganizationWorkspace(){return null;}

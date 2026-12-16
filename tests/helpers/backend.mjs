@@ -11,28 +11,33 @@ const bcryptSource=fs.readFileSync('apps-script/Bcrypt.gs','utf8');
 export const password='My long password 2026!';
 const passwordHash=bcrypt.hashSync(password,12);
 
-export function backend(email='admin@company.test'){
+export function backend(email='admin@company.test',options={}){
+ const seedExisting=options.seedExisting!==false;
  const schemaCtx=vm.createContext({});vm.runInContext(source+'\n'+master+'\n'+platform,schemaCtx);
  const schemas=vm.runInContext('SCHEMA',schemaCtx),masterSchemas=vm.runInContext('MASTER_SCHEMAS_',schemaCtx);
  const tenantSheets={};
  const makeTenant=()=>Object.fromEntries(Object.entries(schemas).map(([key,headers])=>[key,[[...headers]]]));
  const sheets=makeTenant();tenantSheets.sheet=sheets;
  const add=(collection,row,destination=sheets)=>destination[collection].push(schemas[collection].map(key=>row[key]??''));
- for(const [id,role]of [['a','Admin'],['h','HR'],['l','Team Leader'],['e','Employee'],['x','Employee']]){
-  const userEmail=(id==='a'?'admin':id)+'@company.test';add('employees',{id,name:id,email:userEmail,role,status:'Active'});add('credentials',{id:'c-'+id,employeeId:id,email:userEmail,passwordHash,failedAttempts:0});
+ if(seedExisting){
+  for(const [id,role]of [['a','Admin'],['h','HR'],['l','Team Leader'],['e','Employee'],['x','Employee']]){
+   const userEmail=(id==='a'?'admin':id)+'@company.test';add('employees',{id,name:id,email:userEmail,role,status:'Active'});add('credentials',{id:'c-'+id,employeeId:id,email:userEmail,passwordHash,failedAttempts:0});
+  }
+  add('projects',{id:'p',name:'Owned',owner:'l'});add('projects',{id:'q',name:'Other',owner:'a'});
+  add('tasks',{id:'t',title:'Task',projectId:'p',assignee:'e',status:'To do'});add('tasks',{id:'v',title:'Private',projectId:'q',assignee:'x',status:'To do'});
+  add('leaves',{id:'lv',employeeId:'e',start:'2026-10-20',end:'2026-10-21',status:'Pending'});
  }
- add('projects',{id:'p',name:'Owned',owner:'l'});add('projects',{id:'q',name:'Other',owner:'a'});
- add('tasks',{id:'t',title:'Task',projectId:'p',assignee:'e',status:'To do'});add('tasks',{id:'v',title:'Private',projectId:'q',assignee:'x',status:'To do'});
- add('leaves',{id:'lv',employeeId:'e',start:'2026-10-20',end:'2026-10-21',status:'Pending'});
  const employee=sheets.employees.slice(1).find(row=>row[2]===email),token=employee?'test-token-'+crypto.randomBytes(24).toString('hex'):'';
  const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
  if(employee)add('sessions',{id:'session',employeeId:employee[0],tokenHash:digest(token),expires:'2099-01-01T00:00:00.000Z',revoked:'',created:new Date().toISOString()});
 
  const masterSheets=Object.fromEntries(Object.entries(masterSchemas).map(([key,headers])=>[key,[[...headers]]]));
- masterSheets.Organizations.push(['org-1','Sawai Associates','','','admin@company.test','','','','Asia/Kolkata','Active','sheet','admin@company.test','','','','','',new Date().toISOString()]);
- for(const row of sheets.employees.slice(1))if(row[2])masterSheets.OrgUsers.push([row[2].toLowerCase(),'org-1',new Date().toISOString()]);
+ if(seedExisting){
+  masterSheets.Organizations.push(['org-1','Sawai Associates','','','admin@company.test','','','','Asia/Kolkata','Active','sheet','admin@company.test','','','','','',new Date().toISOString()]);
+  for(const row of sheets.employees.slice(1))if(row[2])masterSheets.OrgUsers.push([row[2].toLowerCase(),'org-1',new Date().toISOString()]);
+ }
  if(employee)masterSheets.TenantSessions.push([digest(token),'org-1','2099-01-01T00:00:00.000Z',new Date().toISOString(),'session']);
- const reads={},openIds=[],scriptCacheValues=new Map(),consoleErrors=[],consoleLogs=[],emails=[],driveFiles=new Map(),driveFolders=new Map();let scriptLocked=false,spreadsheetSequence=0,folderSequence=0;
+ const reads={},openIds=[],formatCalls=[],scriptCacheValues=new Map(),consoleErrors=[],consoleLogs=[],emails=[],driveFiles=new Map(),driveFolders=new Map();let scriptLocked=false,spreadsheetSequence=0,folderSequence=0;
  const scriptCache={put:(key,value,seconds)=>scriptCacheValues.set(key,{value,expires:Date.now()+seconds*1000}),get:key=>{const item=scriptCacheValues.get(key);if(!item||item.expires<=Date.now()){scriptCacheValues.delete(key);return null;}return item.value;},remove:key=>scriptCacheValues.delete(key)};
  const sheetFor=(collection,destination)=>destination[collection]?({
   getDataRange:()=>({getValues:()=>{reads[collection]=(reads[collection]||0)+1;return destination[collection].map(row=>[...row]);}}),
@@ -41,8 +46,9 @@ export function backend(email='admin@company.test'){
   getLastRow:()=>destination[collection].length,
   setFrozenRows(){},
   getRange:(row,col,count,width)=>({
+   setNumberFormat:pattern=>formatCalls.push({collection,row,col,count,width,pattern}),
    getValues:()=>destination[collection].slice(row-1,row-1+count).map(item=>item.slice(col-1,col-1+width)),
-   setValues:values=>values.forEach((item,index)=>{for(let offset=0;offset<width;offset++)destination[collection][row-1+index][col-1+offset]=item[offset];})
+   setValues:values=>values.forEach((item,index)=>{const targetRow=row-1+index;while(destination[collection].length<=targetRow)destination[collection].push([]);for(let offset=0;offset<width;offset++)destination[collection][targetRow][col-1+offset]=item[offset];}),setValue:value=>{while(destination[collection].length<row)destination[collection].push([]);destination[collection][row-1][col-1]=value;}
   })
  }):null;
  const bookFor=(id,destination)=>({getId:()=>id,getSheetByName:key=>sheetFor(key,destination),insertSheet:key=>{destination[key]=[];return sheetFor(key,destination);}});
@@ -56,7 +62,7 @@ export function backend(email='admin@company.test'){
   MailApp:{sendEmail:message=>emails.push(message),getRemainingDailyQuota:()=>1000},
   ScriptApp:{getScriptId:()=> 'test-script'},
   CacheService:{getScriptCache:()=>scriptCache},
-  Utilities:{getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(_algorithm,value)=>Array.from(crypto.createHash('sha256').update(value).digest()).map(byte=>byte>127?byte-256:byte),formatDate:(_date,zone,pattern)=>{try{new Intl.DateTimeFormat('en',{timeZone:zone}).format(new Date());}catch{throw Error('Invalid timezone.');}return pattern==='yyyy-MM-dd'?'2026-10-14':'2026';},newBlob:value=>({getBytes:()=>Array.from(Buffer.from(String(value),'utf8'))}),base64Decode:value=>Array.from(Buffer.from(value,'base64'))},
+  Utilities:{getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(_algorithm,value)=>Array.from(crypto.createHash('sha256').update(value).digest()).map(byte=>byte>127?byte-256:byte),formatDate:(_date,zone,pattern)=>{try{new Intl.DateTimeFormat('en',{timeZone:zone}).format(new Date());}catch{throw Error('Invalid timezone.');}return pattern==='yyyy-MM-dd'?'2026-10-14':pattern==='HH:mm'?'09:30':'2026';},newBlob:value=>({getBytes:()=>Array.from(Buffer.from(String(value),'utf8'))}),base64Decode:value=>Array.from(Buffer.from(value,'base64'))},
   LockService:{getScriptLock:()=>{let acquired=false;return {waitLock(){if(scriptLocked)throw Error('Script lock busy.');scriptLocked=true;acquired=true;},hasLock:()=>acquired,releaseLock(){if(acquired)scriptLocked=false;acquired=false;}};}}
  });
  vm.runInContext(bcryptSource,ctx);vm.runInContext(master,ctx);vm.runInContext(platform,ctx);vm.runInContext(auth,ctx);vm.runInContext(source,ctx);
@@ -65,5 +71,5 @@ export function backend(email='admin@company.test'){
   masterSheets.Organizations.push([id,organizationName,'','','','','','','Asia/Kolkata','Active',spreadsheetId,'','','','','','',new Date().toISOString()]);
   return tenantSheets[spreadsheetId];
  };
- return {call:(action,payload={},customToken=token)=>ctx.api({action,payload,token:customToken}),callPlatform:(action,payload={},platformToken='')=>ctx.api({action,payload,platformToken}),sheets,masterSheets,tenantSheets,schemas,masterSchemas,properties,ctx,token,reads,openIds,scriptCacheValues,consoleErrors,consoleLogs,emails,driveFiles,driveFolders,opens:()=>openIds.filter(id=>id!=='master').length,addOrganization,addOrgUser:(userEmail,organizationId)=>masterSheets.OrgUsers.push([userEmail.toLowerCase(),organizationId,new Date().toISOString()]),digest};
+ return {call:(action,payload={},customToken=token)=>ctx.api({action,payload,token:customToken}),callPlatform:(action,payload={},platformToken='')=>ctx.api({action,payload,platformToken}),sheets,masterSheets,tenantSheets,schemas,masterSchemas,properties,ctx,token,reads,openIds,formatCalls,scriptCacheValues,consoleErrors,consoleLogs,emails,driveFiles,driveFolders,opens:()=>openIds.filter(id=>id!=='master').length,addOrganization,addOrgUser:(userEmail,organizationId)=>masterSheets.OrgUsers.push([userEmail.toLowerCase(),organizationId,new Date().toISOString()]),digest};
 }

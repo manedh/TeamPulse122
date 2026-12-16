@@ -1,20 +1,21 @@
 import {setDemoRequestHandler,today} from './client.js';
+import {indiaDate} from '../utils/attendance.js';
 
 const storageKey='teampulse-organization-demo-v2';
 const legacyStorageKey='teampulse-organization-demo';
 const storageVersion=2;
 const organizationFields=[
  'id','name','email','contactPerson','contactNumber','industry','address','country','timezone',
- 'logo','brandColor','status','statusReason','statusHistory','plan','createdAt','employeeCount',
- 'employeeLimit','expiresAt','adminName','adminEmail','meetings'
+ 'logo','brandColor','primaryColor','secondaryColor','accentColor','themeMode','theme','status','statusReason','statusHistory','plan','createdAt','employeeCount',
+ 'employeeLimit','expiresAt','adminName','adminEmail','officeStartTime','gracePeriodMinutes','meetings'
 ];
 const meetingFields=[
- 'id','organizationId','title','description','time','daysOfWeek','timeZone','url','enabled','departments'
+ 'id','organizationId','title','description','time','daysOfWeek','timeZone','url','enabled','departments','invitedEmployeeIds','urgent','createdBy','place'
 ];
 const logo=(initials,color)=>`data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="20" fill="${color}"/><text x="48" y="58" text-anchor="middle" font-family="Arial,sans-serif" font-size="31" font-weight="700" fill="#fff">${initials}</text></svg>`)}`;
 const originalMeetings=[
- {key:'morning',title:'Morning meeting',time:'10:30',daysOfWeek:[1,2,3,4,5],timeZone:'Asia/Kolkata',url:'https://meet.google.com/qzq-pprw-gbh',description:'Align on priorities. Set the day in motion.',eyebrow:'START TOGETHER',enabled:true,departments:[]},
- {key:'eod',title:'EOD meeting',time:'18:30',daysOfWeek:[1,2,3,4,5],timeZone:'Asia/Kolkata',url:'https://meet.google.com/meet/eed-ahct-hqz?hs=224',description:'Share progress. Close the day with clarity.',eyebrow:'WRAP UP TOGETHER',enabled:true,departments:[]}
+ {key:'morning',title:'Morning meeting',time:'10:30',daysOfWeek:[1,2,3,4,5],timeZone:'Asia/Kolkata',url:'https://meet.google.com/qzq-pprw-gbh',description:'Align on priorities. Set the day in motion.',eyebrow:'START TOGETHER',enabled:true,departments:[],invitedEmployeeIds:[],urgent:false},
+ {key:'eod',title:'EOD meeting',time:'18:30',daysOfWeek:[1,2,3,4,5],timeZone:'Asia/Kolkata',url:'https://meet.google.com/meet/eed-ahct-hqz?hs=224',description:'Share progress. Close the day with clarity.',eyebrow:'WRAP UP TOGETHER',enabled:true,departments:[],invitedEmployeeIds:[],urgent:false}
 ];
 function seedMeetingsFor(organizationId){
  return originalMeetings.map(({key,...meeting})=>({...meeting,id:`${organizationId}-${key}`,organizationId}));
@@ -94,10 +95,10 @@ function currentOrganization(session=activeSession){
 function makeWorkspace(org){
  const prefix=safeId(org.id);
  const employees=[
-  {id:`${prefix}-admin`,employeeCode:`${prefix.toUpperCase()}-001`,name:org.adminName||org.contactPerson||'Workspace Admin',email:org.adminEmail||org.email,phone:org.contactNumber||'',role:'Admin',status:'Active',department:'Management',designation:'Organization Admin',joiningDate:today()},
-  {id:`${prefix}-lead`,employeeCode:`${prefix.toUpperCase()}-002`,name:'Neha Kapoor',email:`neha@${prefix}.example`,role:'Team Leader',status:'Active',department:'Software Developer',designation:'Engineering Lead',joiningDate:shiftedDay(today(),-150),reportingManagerId:`${prefix}-admin`},
-  {id:`${prefix}-employee`,employeeCode:`${prefix.toUpperCase()}-003`,name:'Dev Patel',email:`dev@${prefix}.example`,role:'Employee',status:'Active',department:'Web Development',designation:'Software Developer',joiningDate:shiftedDay(today(),-90),reportingManagerId:`${prefix}-lead`},
-  {id:`${prefix}-hr`,employeeCode:`${prefix.toUpperCase()}-004`,name:'Mira Joshi',email:`mira@${prefix}.example`,role:'HR',status:'Active',department:'HR',designation:'People Partner',joiningDate:shiftedDay(today(),-60),reportingManagerId:`${prefix}-admin`}
+  {id:`${prefix}-admin`,employeeCode:`${prefix.toUpperCase()}-001`,name:org.adminName||org.contactPerson||'Workspace Admin',email:org.adminEmail||org.email,phone:org.contactNumber||'',role:'Admin',status:'Active',department:'Management',designation:'Organization Admin',joiningDate:today(),dateOfBirth:''},
+  {id:`${prefix}-lead`,employeeCode:`${prefix.toUpperCase()}-002`,name:'Neha Kapoor',email:`neha@${prefix}.example`,role:'Team Leader',status:'Active',department:'Software Developer',designation:'Engineering Lead',joiningDate:shiftedDay(today(),-150),reportingManagerId:`${prefix}-admin`,dateOfBirth:''},
+  {id:`${prefix}-employee`,employeeCode:`${prefix.toUpperCase()}-003`,name:'Dev Patel',email:`dev@${prefix}.example`,role:'Employee',status:'Active',department:'Web Development',designation:'Software Developer',joiningDate:shiftedDay(today(),-90),reportingManagerId:`${prefix}-lead`,dateOfBirth:''},
+  {id:`${prefix}-hr`,employeeCode:`${prefix.toUpperCase()}-004`,name:'Mira Joshi',email:`mira@${prefix}.example`,role:'HR',status:'Active',department:'HR',designation:'People Partner',joiningDate:shiftedDay(today(),-60),reportingManagerId:`${prefix}-admin`,dateOfBirth:''}
  ];
  const projectId=`${prefix}-project-1`;
  const secondProjectId=`${prefix}-project-2`;
@@ -113,8 +114,8 @@ function makeWorkspace(org){
  const notice={id:`${prefix}-announcement-1`,title:`Welcome to ${org.name}`,message:'This is a local TeamPulse organization demo. Workspace changes are kept in this browser session.',createdAt:new Date().toISOString(),authorId:employees[0].id};
  const announcements=[notice];
  const attendance=[
-  {id:`${prefix}-attendance-1`,employeeId:employees[1].id,date:today(),checkIn:new Date(Date.now()-2*60*60*1000).toISOString(),checkOut:null,workMode:'Work from office'},
-  {id:`${prefix}-attendance-2`,employeeId:employees[2].id,date:shiftedDay(today(),-1),checkIn:`${shiftedDay(today(),-1)}T03:25:00.000Z`,checkOut:`${shiftedDay(today(),-1)}T11:40:00.000Z`,workMode:'Work from home'}
+  {id:`${prefix}-attendance-1`,employeeId:employees[1].id,date:today(),checkIn:new Date(Date.now()-2*60*60*1000).toISOString(),checkOut:null,workMode:'Work from office',lateMinutes:0,lateReason:'',officeTimeUsed:org.officeStartTime||'09:30'},
+  {id:`${prefix}-attendance-2`,employeeId:employees[2].id,date:shiftedDay(today(),-1),checkIn:`${shiftedDay(today(),-1)}T03:25:00.000Z`,checkOut:`${shiftedDay(today(),-1)}T11:40:00.000Z`,workMode:'Work from home',lateMinutes:0,lateReason:'',officeTimeUsed:org.officeStartTime||'09:30'}
  ];
  const leaves=[
   {id:`${prefix}-leave-1`,employeeId:employees[2].id,employeeName:employees[2].name,type:'Casual leave',start:shiftedDay(today(),7),end:shiftedDay(today(),7),duration:'Full day',reason:'Personal appointment',status:'Pending',appliedDate:today(),approverId:employees[0].id},
@@ -129,7 +130,7 @@ function makeWorkspace(org){
   teamPresence:employeeDirectory,employees,employeeDirectory,taskAssignees:employeeDirectory,
   projects,tasks,attendance,worklogs,leaves,announcements,messages:[],reportComments:[],invitations:[],
   notifications:[{id:`${prefix}-notification-1`,message:`Welcome to ${org.name}'s TeamPulse workspace.`,time:new Date().toISOString(),read:true,page:'Announcements',collection:'announcements',record:notice}],
-  leavePolicy:{workingDays:[1,2,3,4,5],holidays:[]},departmentAssignments:[],
+  leavePolicy:{workingDays:[1,2,3,4,5],holidays:[]},officeAttendance:{officeStartTime:org.officeStartTime||'09:30',gracePeriodMinutes:Number.isInteger(org.gracePeriodMinutes)?org.gracePeriodMinutes:15},departmentAssignments:[],
   preferences:{}
  };
 }
@@ -162,8 +163,8 @@ function reportSnapshot(db,payload={}){
  return {reports:clone(reports),people,projects:clone(db.projects),comments:clone(db.reportComments),day,missingToday,missingDays:[],canReview:true,sheetSync:{ok:true,name:`${month} demo report`}};
 }
 
-function notificationSnapshot(db){
- const items=clone(db.notifications);
+function notificationSnapshot(db,user){
+ const items=clone(db.notifications).filter(item=>!item.recipientId||item.recipientId===user?.id);
  return {items,unread:items.filter(item=>!item.read).length,nextCursor:null};
 }
 
@@ -214,7 +215,7 @@ function handleDemoRequest(action,payload={}){
  const user=db.employees.find(employee=>employee.role==='Admin')||db.employees[0];
  if(action==='bootstrap')return {db:clone(db),user:clone(user),attendanceLocationVersion:1};
  if(action==='listInvitations')return {invitations:clone(db.invitations||[])};
- if(action==='inviteEmployee'||action==='resendInvitation'||action==='cancelInvitation'){
+ if(action==='inviteEmployee'||action==='resendInvitation'||action==='cancelInvitation'||action==='deleteInvitation'){
   if(!['Admin','HR'].includes(user.role))throw new Error('Only HR or an organization Admin can manage invitations.');
   db.invitations=db.invitations||[];
   if(action==='inviteEmployee'){
@@ -247,6 +248,11 @@ function handleDemoRequest(action,payload={}){
   }
   const invitation=db.invitations.find(item=>String(item.id)===String(payload.id));
   if(!invitation)throw new Error('That demo invitation no longer exists.');
+  if(action==='deleteInvitation'){
+   if(!['Cancelled','Expired'].includes(invitation.status))throw new Error('Only cancelled or expired demo invitations can be deleted.');
+   db.invitations.splice(db.invitations.indexOf(invitation),1);
+   return {success:true,id:invitation.id};
+  }
   if(action==='cancelInvitation'){
    if(invitation.status!=='Invited')throw new Error('Only pending demo invitations can be cancelled.');
    invitation.status=Date.parse(invitation.expires)<=Date.now()?'Expired':'Cancelled';
@@ -258,6 +264,7 @@ function handleDemoRequest(action,payload={}){
   }
   return {invitation:clone(invitation)};
  }
+ if(action==='saveOfficeAttendanceSettings'){if(!['Admin','HR'].includes(user.role))throw new Error('Only Admin and HR can change office timing.');const start=String(payload.officeStartTime||''),grace=Number(payload.gracePeriodMinutes);if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!Number.isInteger(grace)||grace<0||grace>240)throw new Error('Enter valid office attendance settings.');db.officeAttendance={officeStartTime:start,gracePeriodMinutes:grace};return clone(db.officeAttendance);}
  if(action==='attendanceSnapshot')return {attendance:clone(db.attendance),teamPresence:clone(db.teamPresence),employeeDirectory:clone(db.employeeDirectory),events:[],syncedAt:new Date().toISOString()};
  if(action==='messageSnapshot')return messageSnapshot(db);
  if(action==='sendMessage'){
@@ -265,13 +272,25 @@ function handleDemoRequest(action,payload={}){
   db.messages.push({id:`demo-message-${Date.now()}`,senderId:user.id,recipientId:payload.recipientId,body:String(payload.body).trim(),created:new Date().toISOString(),readAt:null});
   return messageSnapshot(db);
  }
- if(action==='notificationSnapshot')return notificationSnapshot(db);
+ if(action==='sendBirthdayWish'){
+  if(!['Admin','HR'].includes(user.role))throw new Error('Only Admin and HR can send birthday wishes.');
+  if(!payload||Object.keys(payload).some(key=>!['employeeId','body'].includes(key)))throw new Error('Invalid birthday wish.');
+  const recipient=db.employees.find(person=>person.id===payload.employeeId&&person.status==='Active');
+  if(!recipient)throw new Error('This employee is unavailable.');
+  const body=String(payload.body||'').trim(),day=today();if(body.length<5||body.length>2000)throw new Error('Enter a birthday wish between 5 and 2000 characters.');
+  const year=Number(day.slice(0,4)),month=Number(day.slice(5,7)),date=Number(day.slice(8,10)),leap=year%4===0&&(year%100!==0||year%400===0),birthdayMatches=/^\d{4}-\d{2}-\d{2}$/.test(recipient.dateOfBirth||'')&&recipient.dateOfBirth.slice(5)===day.slice(5)||recipient.dateOfBirth?.slice(5)==='02-29'&&month===2&&date===28&&!leap;
+  if(!birthdayMatches)throw new Error('Birthday wishes can only be sent on the employee birthday.');
+  if(db.messages.some(message=>message._birthdayWish&&message.senderId===user.id&&message.recipientId===recipient.id&&indiaDate(message.created)===day))throw new Error('You have already sent this employee a birthday wish today.');
+  const message={id:`demo-message-${Date.now()}`,senderId:user.id,recipientId:recipient.id,body,created:new Date().toISOString(),readAt:null,_birthdayWish:true};db.messages.push(message);
+  const notice={id:`demo-birthday-wish-${message.id}`,recipientId:recipient.id,message:`Birthday wishes from ${user.name}`,time:message.created,read:false,page:'Messages',collection:'messages',record:clone(message)};db.notifications.push(notice);return {sent:true,message:clone(message)};
+ }
+ if(action==='notificationSnapshot')return notificationSnapshot(db,user);
  if(action==='notificationRead'||action==='notificationDismiss'){
   const ids=new Set((payload.ids||[]).map(String));
   if(payload.all)for(const item of db.notifications)ids.add(String(item.id));
   if(action==='notificationRead')db.notifications=db.notifications.map(item=>ids.has(String(item.id))?{...item,read:true}:item);
   else db.notifications=db.notifications.filter(item=>!ids.has(String(item.id)));
-  return notificationSnapshot(db);
+  return notificationSnapshot(db,user);
  }
  if(action==='notificationOpen'){
   const item=db.notifications.find(notification=>String(notification.id)===String(payload.id));
@@ -307,9 +326,8 @@ function handleDemoRequest(action,payload={}){
   const day=today();
   let record=db.attendance.find(item=>item.employeeId===user.id&&item.date===day);
   const now=new Date().toISOString();
-  if(!record){record={id:`demo-attendance-${Date.now()}`,employeeId:user.id,date:day,checkIn:null,checkOut:null,workMode:payload.workMode||'Work from office'};db.attendance.push(record);}
-  if(payload.kind==='in'){record.checkIn=now;record.checkOut=null;record.workMode=payload.workMode||record.workMode;}
-  else if(payload.kind==='out'){record.checkOut=now;}
+  if(payload.kind==='in'){const policy=db.officeAttendance||{officeStartTime:'09:30',gracePeriodMinutes:15};const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(now)),[hour,minute]=clock.split(':').map(Number),[startHour,startMinute]=policy.officeStartTime.split(':').map(Number),lateMinutes=Math.max(0,hour*60+minute-(startHour*60+startMinute+policy.gracePeriodMinutes)),reason=String(payload.lateReason||'').trim();if(lateMinutes>0&&(reason.length<5||reason.length>200)){const error=new Error('A late reason between 5 and 200 characters is required.');error.code='LATE_REASON_REQUIRED';error.details={lateMinutes};throw error;}if(!record){record={id:`demo-attendance-${Date.now()}`,employeeId:user.id,date:day,checkIn:null,checkOut:null,workMode:payload.workMode||'Work from office'};db.attendance.push(record);}record.checkIn=now;record.checkOut=null;record.workMode=payload.workMode||record.workMode;record.lateMinutes=lateMinutes;record.lateReason=lateMinutes?reason:'';record.officeTimeUsed=policy.officeStartTime;}
+  else if(payload.kind==='out'){if(!record||!record.checkIn||record.checkOut)throw new Error('No open punch-in for your account today.');record.checkOut=now;}
   else throw new Error('Choose punch in or punch out.');
   return {attendance:clone(record),closedAttendanceIds:[],event:{id:`${record.id}:${payload.kind==='in'?'punchIn':'punchOut'}`,employeeId:user.id,action:payload.kind==='in'?'punchIn':'punchOut',created:now,location:null}};
  }
@@ -416,6 +434,7 @@ export function registerDemoOrganization(session,details){
   country:String(details.country||'').trim(),
   timezone:String(details.timezone||'').trim(),
   logo:details.logo||null,
+  themeMode:['AUTO','MANUAL','DEFAULT'].includes(String(details.themeMode||'').toUpperCase())?String(details.themeMode).toUpperCase():'AUTO',
   adminName:String(details.adminName||'').trim(),
   adminEmail:String(details.adminEmail||'').trim().toLowerCase()
  };

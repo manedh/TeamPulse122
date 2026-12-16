@@ -1,0 +1,233 @@
+{
+  "runDate": "2026-12-14",
+  "environment": {
+    "type": "Local browser testing",
+    "frontend": "http://localhost:5173",
+    "backend": "Isolated local mock API on 127.0.0.1:4179",
+    "organization": "TeamPulse QA Demo",
+    "email": "Local capture service only; no production mail was sent",
+    "google": "No Google Apps Script, Google Sheets, Calendar, or Meet service was accessed",
+    "production": "Not accessed"
+  },
+  "cases": [
+    {
+      "id": "BROWSER-EMP-01",
+      "module": "Employee Management",
+      "scenario": "Create, view, update, and delete a disposable QA employee through the UI.",
+      "expectedResult": "Only the QA fixture is changed and then removed.",
+      "actualResult": "All four operations completed; the temporary employee no longer appeared.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed.",
+      "recommendedFix": "None.",
+      "evidence": ["11-employee-crud-created.png", "12-employee-crud-updated.png", "13-employee-crud-deleted.png"]
+    },
+    {
+      "id": "BROWSER-PROJ-01",
+      "module": "Projects",
+      "scenario": "Create, update, and delete a temporary project; retain the existing QA project.",
+      "expectedResult": "Temporary project CRUD succeeds without changing the existing QA project.",
+      "actualResult": "Create, update, and delete passed; the pre-existing QA project remained visible.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed.",
+      "recommendedFix": "None.",
+      "evidence": ["51-project-crud-created.png", "52-project-crud-updated.png", "53-project-crud-deleted.png"]
+    },
+    {
+      "id": "BROWSER-TASK-01",
+      "module": "Tasks",
+      "scenario": "Create and edit a QA task, change its status, then delete the QA task.",
+      "expectedResult": "Task edits persist and deleting the QA task removes only that task.",
+      "actualResult": "Create, edit, status change, and delete passed.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed.",
+      "recommendedFix": "None.",
+      "evidence": ["15-task-created.png", "16-task-updated.png", "54-task-crud-deleted.png"]
+    },
+    {
+      "id": "BROWSER-ATT-01",
+      "module": "Attendance and location",
+      "scenario": "Punch in/out with browser geolocation overridden to a synthetic test coordinate; add, edit, and delete a QA attendance correction.",
+      "expectedResult": "Both punches and the correction persist in the local backend with location attached to the punch; the correction can be updated and removed.",
+      "actualResult": "Punch in/out and correction CRUD passed. Synthetic coordinates were used; no physical location was read.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed in local testing.",
+      "recommendedFix": "Repeat with an authorized real device only if live GPS behavior needs verification.",
+      "evidence": ["32-location-workmode-prompt.png", "33-location-punch-in.png", "34-location-attendance-row.png", "35-location-punch-out.png", "36-attendance-correction-created.png", "37-attendance-correction-updated.png", "38-attendance-correction-deleted.png"]
+    },
+    {
+      "id": "BROWSER-LEAVE-01",
+      "module": "Leave request and approval",
+      "scenario": "Create and edit a QA leave request, delete a second pending QA request, approve the first, and export the leave report as CSV.",
+      "expectedResult": "Pending requests are editable/deletable by their owner; an authorized reviewer can approve; CSV includes the approved QA row.",
+      "actualResult": "All actions passed. The CSV header and approved QA row were present.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed.",
+      "recommendedFix": "None.",
+      "evidence": ["26-qa-leave-pending.png", "27-qa-leave-updated.png", "28-qa-leave-deleted.png", "30-qa-leave-approved.png", "31-leave-csv-export.png", "leave-report.csv"]
+    },
+    {
+      "id": "BROWSER-MSG-01",
+      "module": "Messages",
+      "scenario": "Send a message to a QA employee and verify it appears in the local conversation.",
+      "expectedResult": "The message is visible to conversation participants.",
+      "actualResult": "Message send and read-back passed. The UI does not expose message edit/delete controls, so those operations were not applicable.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed; edit/delete are not supported by this UI.",
+      "recommendedFix": "None for the requested supported operations.",
+      "evidence": ["19-message-created.png"]
+    },
+    {
+      "id": "BROWSER-NOTIF-01",
+      "module": "Notifications",
+      "scenario": "Open the QA notification inbox, mark unread items read, and clear the generated QA items.",
+      "expectedResult": "Unread state changes to read and clear removes the QA notifications.",
+      "actualResult": "Eight generated QA notifications were listed, marked read, then cleared; the inbox showed its empty state.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed.",
+      "recommendedFix": "None.",
+      "evidence": ["48-notifications-open.png", "49-notifications-read.png", "50-notifications-cleared.png"]
+    },
+    {
+      "id": "BROWSER-ANN-01",
+      "module": "Announcements",
+      "scenario": "Create, update, and delete a QA announcement.",
+      "expectedResult": "The announcement is saved, updated, and removed without affecting other records.",
+      "actualResult": "All three operations passed.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed.",
+      "recommendedFix": "None.",
+      "evidence": ["20-announcement-created.png", "21-announcement-updated.png", "22-announcement-deleted.png"]
+    },
+    {
+      "id": "BROWSER-DWR-01",
+      "module": "Daily Work Reports",
+      "scenario": "Create and update a QA work report, restore its original text after verification, and export Excel.",
+      "expectedResult": "The update persists, can be restored, and the export downloads.",
+      "actualResult": "Create, update, restore, and Excel export passed. The UI has no report delete control.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed; delete is not exposed by the report UI.",
+      "recommendedFix": "None for supported operations.",
+      "evidence": ["17-daily-work-report-created.png", "18-daily-work-report-export.png", "55-daily-report-updated.png", "56-daily-report-restored.png", "TeamPulse-work-report-2026-10.xlsx"]
+    },
+    {
+      "id": "BROWSER-SET-01",
+      "module": "Branding, theme, and profile settings",
+      "scenario": "Switch light/dark mode, save a manual QA palette, restore automatic branding, update profile details, then restore the original values.",
+      "expectedResult": "Changes save and restore without affecting other organizations or leaving the fixture profile changed.",
+      "actualResult": "Theme toggle, manual palette save, automatic palette restore, profile update, and profile restore passed.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed.",
+      "recommendedFix": "None.",
+      "evidence": ["44-branding-updated.png", "45-branding-restored.png", "46-profile-updated.png", "47-profile-restored.png"]
+    },
+    {
+      "id": "BROWSER-MTG-01",
+      "module": "Meeting configuration",
+      "scenario": "Create, edit, disable, and delete a custom recurring meeting fixture; verify default Morning/EOD meetings remain.",
+      "expectedResult": "Custom configuration CRUD succeeds and default meetings are preserved.",
+      "actualResult": "All configuration actions passed. The stored Meet URL was not opened; live Meet/Calendar provisioning was not exercised.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed in local configuration UI.",
+      "recommendedFix": "Verify Meet/Calendar service integration separately in an authorized test Google environment.",
+      "evidence": ["39-meeting-created.png", "40-meeting-updated.png", "41-meeting-disabled.png", "42-meeting-deleted.png"]
+    },
+    {
+      "id": "BROWSER-EXPORT-01",
+      "module": "Reports and exports",
+      "scenario": "Download daily work report Excel, attendance Excel, and approved leave CSV.",
+      "expectedResult": "Files download and contain QA report rows and valid headers.",
+      "actualResult": "All three files downloaded locally; the leave CSV header and approved row were checked. No live Sheet export was involved.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed.",
+      "recommendedFix": "None.",
+      "evidence": ["TeamPulse-work-report-2026-10.xlsx", "attendance-all-employees-all-dates.xlsx", "leave-report.csv"]
+    },
+    {
+      "id": "BROWSER-ISO-01",
+      "module": "Organization data isolation",
+      "scenario": "Call the local bootstrap API with a forged organization ID and compare the returned QA workspace and employee/attendance counts.",
+      "expectedResult": "Browser-supplied organization ID is ignored; tenant data remains unchanged.",
+      "actualResult": "The QA organization remained selected and employee/attendance counts were unchanged. This local environment had one organization, so a second-tenant UI login comparison was not available.",
+      "status": "Pass",
+      "severity": "None",
+      "rootCause": "None observed for forged-ID handling.",
+      "recommendedFix": "Use an authorized second test tenant for a separate interactive cross-tenant comparison.",
+      "evidence": ["Automated full-suite isolation test: two organizations stay isolated when requests include forged organization IDs."]
+    },
+    {
+      "id": "AUTOMATED-INV-01",
+      "module": "Invitation acceptance storage and retry",
+      "scenario": "Inject commit-then-throw faults at OrgUsers mapping, employee creation, credential creation, invitation status update, and audit write; retry each accepted invitation.",
+      "expectedResult": "Failed acceptance leaves no partial employee/credential/audit state, restores the invitation for retry, removes only a newly-created mapping, and retry creates exactly one set of records.",
+      "actualResult": "All five injected failure points rolled back; retries succeeded without duplicate employee, credential, mapping, or audit records. A mapping that existed before the attempt was preserved.",
+      "status": "Pass",
+      "severity": "High (fixed locally)",
+      "rootCause": "The prior Apps Script acceptance path wrote multiple Sheets sequentially without compensation. Mid-sequence failures could leave partial records while the token/status no longer supported a safe retry.",
+      "recommendedFix": "The local Apps Script source now snapshots the invitation, preallocates record IDs, and compensates only records created by the failed attempt. Deploy the generated bundle only after separate approval and verify against an authorized TEST Apps Script project.",
+      "evidence": ["tests/invitations.test.mjs: acceptance rolls back every committed write after storage failures and allows one safe retry; acceptance rollback preserves an organization mapping that existed before the attempt."]
+    },
+    {
+      "id": "BLOCKED-GPS-01",
+      "module": "Physical location service",
+      "scenario": "Verify live GPS accuracy and real device location.",
+      "expectedResult": "A permitted device supplies a fresh position.",
+      "actualResult": "Not tested: browser used synthetic coordinates only.",
+      "status": "Blocked",
+      "severity": "None",
+      "rootCause": "No real-device location verification was requested or needed for the isolated fixture run.",
+      "recommendedFix": "Use an authorized test device and location consent if live GPS validation is needed.",
+      "evidence": ["33-location-punch-in.png", "35-location-punch-out.png"]
+    },
+    {
+      "id": "BLOCKED-GOOGLE-01",
+      "module": "Live Google services and production mail",
+      "scenario": "Verify actual Apps Script, Sheets, Calendar/Meet, and email delivery.",
+      "expectedResult": "A live authorized test integration responds.",
+      "actualResult": "Not tested. This run used only the local mock backend and captured local mail; no live service was contacted.",
+      "status": "Blocked",
+      "severity": "None",
+      "rootCause": "The task scope was localhost-only and prohibited production/Google access.",
+      "recommendedFix": "Run a separate approved TEST-service phase with exact TEST resource allowlists and approved recipients.",
+      "evidence": ["Local API endpoint and captured local mail only; no live-service evidence exists."]
+    }
+  ],
+  "automatedVerification": {
+    "command": "npm test",
+    "result": "Pass",
+    "tests": 545,
+    "passed": 545,
+    "failed": 0,
+    "skipped": 0,
+    "notes": "The initial sandboxed run was blocked by Node spawn EPERM. The complete npm test run was then executed with approved sandbox escalation and passed."
+  },
+  "build": {
+    "command": "npm run build",
+    "result": "Pass",
+    "notes": "Vite production bundle and local Apps Script deployment artifacts were regenerated. No remote deployment occurred."
+  },
+  "diffCheck": {
+    "command": "git diff --check",
+    "result": "Pass",
+    "notes": "Exit code 0; Git printed line-ending normalization warnings only."
+  },
+  "safety": {
+    "productionAccessed": false,
+    "googleResourcesAccessed": false,
+    "liveEmailsSent": false,
+    "existingOrganizationsOrSheetsModified": false,
+    "setupOrMigrationFunctionsRun": false,
+    "commitPushOrDeployPerformed": false
+  }
+}

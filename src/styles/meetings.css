@@ -8,6 +8,10 @@
 .meeting-settings-row p,.meeting-settings-row small{display:block;margin:6px 0 0;color:var(--muted);font-size:11px}
 .meeting-settings-actions{display:flex;gap:7px;flex-wrap:wrap}
 .meeting-settings-actions button{font-size:10px}
+.meeting-settings-url{display:block;max-width:680px;margin-top:8px;color:var(--brand);font-size:11px;overflow-wrap:anywhere}
+.meeting-settings-pending{color:var(--muted)!important}
+.meetingpending{display:flex;align-items:center;gap:8px;margin:0;color:var(--meeting-accent);font-size:12px;font-weight:650}
+.meetingpending svg{flex:0 0 auto}
 .meeting-settings-form{display:grid;gap:15px;margin:0 22px 22px;padding:18px;border:1px solid var(--border);border-radius:10px;background:var(--surface-soft)}
 .meeting-settings-form-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .meeting-settings-form-heading h4{margin:0;font:700 14px Manrope}
@@ -22,6 +26,9 @@
 .meeting-settings-days label,.meeting-settings-enabled{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px}
 .meeting-settings-days input,.meeting-settings-enabled input{accent-color:var(--brand)}
 .meeting-settings-form>.primary{justify-self:start}
+.meetingurgent{display:inline-flex;align-items:center;margin:0 6px;padding:3px 8px;border-radius:999px;background:#fee2e2;color:#b42318;font-size:11px;font-weight:800}
+.meetingtodaybadge{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 7px;border-radius:999px;background:#f2a4d4;color:#172339;font-weight:800}
+.meetinglistpage{display:grid;gap:14px}.meetinglistpage>.panelhead{margin:0}.meetinglistpage h2,.meetinglistpage h3{display:flex;align-items:center;gap:8px}.meetinglistpage .meeting-settings-row{margin:0;padding:14px;border:1px solid var(--line,#e5e7eb);border-radius:12px}.meetinglistpage .meeting-settings-row p,.meetinglistpage .meeting-settings-row a{display:flex;align-items:center;gap:6px}.meetingpopup{max-width:440px}.meetingpopup button,.meetingpopup a{margin:8px 6px 0 0}.notificationgroup h4{margin:10px 12px 4px;color:var(--muted,#68738a);font-size:12px}.notificationrow.notificationurgent{border-left:3px solid #dc2626;background:#fff1f2}.notificationitem{display:flex;align-items:flex-start;gap:10px}.notificationcopy{display:grid;gap:4px;text-align:left}.notificationcopy strong{font-size:13px}.notificationcopy small{font-size:11px}.notificationcopy .meetingurgent{justify-self:start}
 @media(max-width:700px){
  .meetingempty{align-items:flex-start;flex-wrap:wrap}
  .meetingempty p{flex:1 1 calc(100% - 40px)}

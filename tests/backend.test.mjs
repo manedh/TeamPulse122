@@ -39,7 +39,7 @@ test('new employee is persisted and returned in admin directory',()=>{const b=ba
 
 test('self-registration creates a Pending Employee and a bcrypt hash, ignoring submitted privileges',()=>{const b=backend('');const r=b.call('register',{name:'New Person',email:'NEW@example.com',department:'IT',designation:'Developer',password,role:'Admin',status:'Active'});assert.equal(r.ok,true);assert.equal(r.data.pending,true);const employee=b.sheets.employees.at(-1);assert.equal(employee[2],'new@example.com');assert.equal(employee[3],'Employee');assert.equal(employee[6],'Pending');const credential=b.sheets.credentials.at(-1);assert.match(credential[3],/^\$2b\$12\$/);assert.notEqual(credential[3],password);assert.equal(bcrypt.compareSync(password,credential[3]),true);assert.equal(JSON.stringify(r).includes(credential[3]),false)});
 test('pending employee cannot log in before approval',()=>{const b=backend('');b.sheets.employees.find(r=>r[0]==='e')[6]='Pending';const r=b.call('login',{email:'e@company.test',password});assert.equal(r.ok,false);assert.match(r.error,/approval/)});
-test('approval allows employee login and Sheets writes, without exposing hashes or session sheets',()=>{const b=backend();b.sheets.employees.find(r=>r[0]==='e')[6]='Pending';assert.equal(b.call('employeeAccess',{id:'e',role:'Employee',status:'Active'}).ok,true);const r=b.call('login',{email:'e@company.test',password},'');assert.equal(r.ok,true);assert.equal(r.data.user.role,'Employee');assert.equal(r.data.db.credentials,undefined);assert.equal(r.data.db.sessions,undefined);assert.equal(b.sheets.sessions.at(-1)[2],crypto.createHash('sha256').update(r.data.token).digest('hex'));assert.equal(b.call('attendance',{kind:'in'},r.data.token).ok,true)});
+test('approval allows employee login with a minimal response and subsequent Sheets access',()=>{const b=backend();b.sheets.employees.find(r=>r[0]==='e')[6]='Pending';assert.equal(b.call('employeeAccess',{id:'e',role:'Employee',status:'Active'}).ok,true);const r=b.call('login',{email:'e@company.test',password},'');assert.equal(r.ok,true);assert.equal(r.data.user.role,'Employee');assert.deepEqual(Object.keys(r.data).sort(),['token','user']);assert.equal(b.sheets.sessions.at(-1)[2],crypto.createHash('sha256').update(r.data.token).digest('hex'));assert.equal(b.call('bootstrap',{},r.data.token).ok,true);assert.equal(b.call('attendance',{kind:'in'},r.data.token).ok,true)});
 test('incorrect password and duplicate registration are rejected',()=>{const b=backend('');assert.equal(b.call('login',{email:'e@company.test',password:'incorrect password!'}).ok,false);assert.equal(b.call('register',{name:'Duplicate',email:'e@company.test',department:'IT',designation:'Dev',password}).ok,false)});
 test('five wrong password attempts lock the account',()=>{const b=backend('');for(let i=0;i<5;i++)assert.equal(b.call('login',{email:'e@company.test',password:'incorrect password!'}).ok,false);const r=b.call('login',{email:'e@company.test',password});assert.equal(r.ok,false);assert.match(r.error,/15 minutes/)});
 test('logout revokes session immediately',()=>{const b=backend('e@company.test');assert.equal(b.call('logout').ok,true);const r=b.call('bootstrap');assert.equal(r.ok,false);assert.equal(r.code,'UNAUTHENTICATED')});
@@ -228,9 +228,10 @@ test('announcement creator comes from the audit and is visible to employees',()=
  assert.equal(created.data.db.announcements[0].createdByName,'a');
  const employee=b.call('login',{email:'e@company.test',password});
  assert.equal(employee.ok,true);
- assert.equal(employee.data.db.announcements[0].createdByName,'a');
- assert.equal(employee.data.db.employees.some(person=>person.id==='a'),false);
- assert.equal('audit' in employee.data.db,false);
+ const workspace=b.call('bootstrap',{},employee.data.token);
+ assert.equal(workspace.data.db.announcements[0].createdByName,'a');
+ assert.equal(workspace.data.db.employees.some(person=>person.id==='a'),false);
+ assert.equal('audit' in workspace.data.db,false);
 });
 test('legacy announcements without creation audit have no invented author',()=>{
  const b=backend();b.sheets.announcements.push(['legacy','Old notice','Hello','2026-10-01']);

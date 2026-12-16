@@ -20,14 +20,15 @@ test('brand tokens automatically choose AA-readable text for light and dark them
   assert.ok(branding.getBrandTokens(color,'dark')['--brand-soft']);
  }
  for(const theme of ['light','dark']){
-  assert.equal(branding.getBrandTokens(undefined,theme)['--brand'],'#e6007e');
-  assert.equal(branding.getBrandTokens('not-a-color',theme)['--brand'],'#e6007e');
+  const fallback=branding.getBrandTokens(undefined,theme),invalid=branding.getBrandTokens('not-a-color',theme),surface=theme==='dark'?'#142033':'#ffffff';
+  assert.ok(branding.contrastRatio(fallback['--brand'],surface)>=4.5);
+  assert.ok(branding.contrastRatio(invalid['--brand'],surface)>=4.5);
  }
  assert.equal(branding.getBrandTokens('#5026a8')['--brand'],'#5026a8');
- const properties=new Map(),removed=[];
- const style={setProperty:(name,value)=>properties.set(name,value),removeProperty:name=>removed.push(name)};
+ const properties=new Map();
+ const style={setProperty:(name,value)=>properties.set(name,value),removeProperty:()=>{}};
  branding.applyBrandTokens(style,undefined);
- assert.ok(removed.includes('--brand'));
+ assert.equal(properties.get('--brand'),'#e6007e','missing branding uses the TeamPulse fallback palette');
  branding.applyBrandTokens(style,'#5026a8');
  assert.equal(properties.get('--brand'),'#5026a8');
 });

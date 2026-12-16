@@ -3,7 +3,7 @@ import {
  clearDemoSession,getSampleOrganizations,getSeededMeetings,readDemoSession,registerDemoOrganization,saveDemoSession,
  selectDemoOrganization
 } from './organizationDemo.js';
-import {validateMeeting} from '../utils/meetings.js';
+import {isCoreOrganizationMeeting,validateMeeting} from '../utils/meetings.js';
 import {validateSuperAdminStatusChange} from '../utils/superAdmin.js';
 import {request,setPlatformSession} from './client.js';
 
@@ -124,7 +124,7 @@ export async function saveMeeting(organizationId,meeting){
   timeZone:String(meeting.timeZone).trim(),
   url:String(meeting.url).trim(),
   daysOfWeek:[...new Set(meeting.daysOfWeek.map(Number))].sort((a,b)=>a-b),
-  departments:[...new Set((meeting.departments||[]).map(value=>value.trim()).filter(Boolean))]
+  departments:isCoreOrganizationMeeting({...meeting,id:existing?.id||meeting.id})?[]:[...new Set((meeting.departments||[]).map(value=>value.trim()).filter(Boolean))]
  };
  await updateOrganization(organizationId,{meetings:existing?meetings.map(item=>item.id===existing.id?saved:item):[...meetings,saved]});
  return clone(saved);
@@ -137,6 +137,8 @@ export async function deleteMeeting(organizationId,meetingId){
  if(!meetings.some(meeting=>meeting.organizationId===organizationId&&meeting.id===meetingId)){
   throw new Error('Meeting not found in this organization.');
  }
+ const meeting=meetings.find(item=>item.organizationId===organizationId&&item.id===meetingId);
+ if(isCoreOrganizationMeeting(meeting))throw new Error('Morning and EOD meetings are required and cannot be deleted.');
  await updateOrganization(organizationId,{
   meetings:meetings.filter(meeting=>meeting.organizationId!==organizationId||meeting.id!==meetingId)
  });

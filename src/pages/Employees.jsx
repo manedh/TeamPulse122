@@ -5,13 +5,13 @@ import RecordActions from '../components/RecordActions.jsx';
 import {request} from '../data/client.js';
 import {departments} from '../data/departments.js';
 import React,{useEffect,useState} from 'react';
-import {X} from 'lucide-react';
+import {Check,Trash2,X} from 'lucide-react';
 import SearchBox from '../components/SearchBox.jsx';
 
 export default function Employees({admin,invitationsEnabled=false,demoMode=false,db,me,role,search,setSearch,filtered,initials,badge,mutate,busy,onEdit}){
  const {t}=usePreferences();
  const [showDeleted,setShowDeleted]=useState(false),[showInvite,setShowInvite]=useState(false);
- const [invitations,setInvitations]=useState([]),[invitationBusy,setInvitationBusy]=useState(false),[invitationError,setInvitationError]=useState(''),[invitationReference,setInvitationReference]=useState('');
+ const [invitations,setInvitations]=useState([]),[invitationBusy,setInvitationBusy]=useState(false),[invitationError,setInvitationError]=useState(''),[invitationReference,setInvitationReference]=useState(''),[invitationSuccess,setInvitationSuccess]=useState('');
  const canManageInvitations=admin&&(invitationsEnabled||demoMode);
  const deleted=db.employees.filter(e=>e.status==='Deleted');
  const summaries=db.teamPresence||[];
@@ -29,13 +29,14 @@ export default function Employees({admin,invitationsEnabled=false,demoMode=false
  async function submitInvitation(event){
   event.preventDefault();if(invitationBusy)return;
   const record=Object.fromEntries(new FormData(event.currentTarget));setInvitationBusy(true);setInvitationError('');setInvitationReference('');
-  try{await request('inviteEmployee',record);setShowInvite(false);}
+  try{await request('inviteEmployee',{...record,invitationBaseUrl:window.location.origin});setShowInvite(false);}
   catch(error){setInvitationError(error.message);setInvitationReference(error.code||'');}
   finally{await refreshInvitations();setInvitationBusy(false);}
  }
  async function invitationAction(action,id){
+  if(action==='deleteInvitation'&&!window.confirm('Delete this invitation permanently?'))return;
   if(invitationBusy)return;setInvitationBusy(true);setInvitationError('');setInvitationReference('');
-  try{await request(action,{id});}
+  try{await request(action,action==='resendInvitation'?{id,invitationBaseUrl:window.location.origin}:{id});if(action==='deleteInvitation'){setInvitationSuccess('Invitation deleted.');window.setTimeout(()=>setInvitationSuccess(''),3500);}}
   catch(error){setInvitationError(error.message);setInvitationReference(error.code||'');}
   finally{await refreshInvitations();setInvitationBusy(false);}
  }
@@ -58,12 +59,14 @@ export default function Employees({admin,invitationsEnabled=false,demoMode=false
    {canManageInvitations&&<section aria-label={t('Invitations')}>
     <div className="panelhead"><div><h3>{t('Invitations')}</h3><p className="muted">{t(demoMode?'Demo only: invitations are simulated locally. No email will be sent.':'Manage email invitations to join your workspace.')}</p></div></div>
     {invitationError&&<p className="error" role="alert">{t(invitationError)}{invitationReference&&<><br/>{t('Reference: {code}',{code:invitationReference})}</>}</p>}
+    {invitationSuccess&&<div className="toast" role="status"><Check size={16}/>{t(invitationSuccess)}</div>}
     {invitations.length>0?<div className="tablewrap"><table><thead><tr><th>{t('Employee')}</th><th>{t('Email')}</th><th>{t('Role')}</th><th>{t('Status')}</th><th>{t('Invited by')}</th><th>{t('Actions')}</th></tr></thead><tbody>
      {invitations.map(invitation=><tr key={invitation.id}>
       <td><strong>{invitation.employeeName}</strong></td><td>{invitation.email}</td><td>{t(invitation.role)}</td><td>{badge(invitation.status)}</td><td>{invitation.invitedByName}</td>
       <td><div className="actions">
        {['Invited','Expired'].includes(invitation.status)&&<button type="button" disabled={busy||invitationBusy} onClick={()=>invitationAction('resendInvitation',invitation.id)}>{t('Resend')}</button>}
        {invitation.status==='Invited'&&<button type="button" disabled={busy||invitationBusy} onClick={()=>invitationAction('cancelInvitation',invitation.id)}>{t('Cancel')}</button>}
+       {['Cancelled','Expired'].includes(invitation.status)&&<button type="button" aria-label={t('Delete invitation')} title={t('Delete invitation')} disabled={busy||invitationBusy} onClick={()=>invitationAction('deleteInvitation',invitation.id)}><Trash2 size={14}/></button>}
       </div></td>
      </tr>)}
     </tbody></table></div>:<p className="empty">{t('No invitations yet.')}</p>}

@@ -26,34 +26,15 @@ export function attendanceForDate(records,date=''){
  return records.filter(row=>!date||indiaDate(row.date)===date).slice().sort((a,b)=>indiaDate(b.date).localeCompare(indiaDate(a.date))||String(b.checkIn||'').localeCompare(String(a.checkIn||'')));
 }
 
-export function attendanceStatus(checkIn) {
+export function attendanceStatus(checkIn,officeStartTime='09:30',gracePeriodMinutes=15) {
   if (!checkIn) return 'Not punched in';
-
   const date = new Date(checkIn);
-
-  if (Number.isNaN(date.getTime())) {
-    return 'Unknown';
-  }
-
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23'
-  }).formatToParts(date);
-
-  const hour = Number(
-    parts.find(p => p.type === 'hour').value
-  );
-
-  const minute = Number(
-    parts.find(p => p.type === 'minute').value
-  );
-
-  const punchMinutes = hour * 60 + minute;
-  const graceLimit = 9 * 60 + 45;
-
-  return punchMinutes > graceLimit
-    ? 'Late'
-    : 'Present';
+  if (Number.isNaN(date.getTime())) return 'Unknown';
+  const parts = new Intl.DateTimeFormat('en-GB', {timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);
+  const value=type=>parts.find(part=>part.type===type).value;
+  const punchMinutes=Number(value('hour'))*60+Number(value('minute'));
+  const start=String(officeStartTime||'09:30').split(':');
+  const startMinutes=Number(start[0])*60+Number(start[1]);
+  const grace=Number.isInteger(Number(gracePeriodMinutes))?Number(gracePeriodMinutes):15;
+  return punchMinutes>startMinutes+grace?'Late':'Present';
 }

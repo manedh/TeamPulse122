@@ -11,6 +11,42 @@ const MASTER_SCHEMAS_ = {
 };
 const MIGRATION_PREFLIGHT_CACHE_KEY_='MIGRATE_ORG1_PREFLIGHT';
 
+// TEST-only, one-time Sawai Associates branding seed. It writes one settings row in org-1 only.
+function seedSawaiLogo(){
+ const properties=PropertiesService.getScriptProperties(),raw=properties.getProperty('TEST_RESOURCE_ALLOWLIST');
+ require_(raw,'TEST_RESOURCE_ALLOWLIST is required.');
+ let allowlist;try{allowlist=JSON.parse(raw);}catch(_){throw Error('TEST resource allowlist is invalid.');}
+ const masterId=properties.getProperty('MASTER_SPREADSHEET_ID'),projectId=ScriptApp.getScriptId();
+ require_(allowlist&&Object.keys(allowlist).sort().join(',')==='masterSpreadsheetId,organizationSpreadsheetIds,scriptId'&&allowlist.scriptId===projectId&&allowlist.masterSpreadsheetId===masterId,'Current Apps Script project or Master spreadsheet is outside the TEST allowlist.');
+ require_(Array.isArray(allowlist.organizationSpreadsheetIds)&&allowlist.organizationSpreadsheetIds.length>0&&new Set(allowlist.organizationSpreadsheetIds).size===allowlist.organizationSpreadsheetIds.length&&allowlist.organizationSpreadsheetIds.every(id=>typeof id==='string'&&id.trim()&&id!==masterId),'TEST organization spreadsheet allowlist is invalid.');
+ const lock=LockService.getScriptLock();lock.waitLock(30000);
+ try{
+  const master=masterSpreadsheet_(),organizationRows=masterRows_('Organizations').filter(row=>String(row.organizationId)==='org-1');
+  require_(organizationRows.length===1,'Organization org-1 is missing or duplicated.');
+  const organization=organizationRows[0],tenantId=String(organization.spreadsheetId||'').trim();
+  require_(tenantId&&tenantId!==master.getId()&&allowlist.organizationSpreadsheetIds.includes(tenantId),'Organization org-1 spreadsheet is outside the TEST allowlist.');
+  const book=SpreadsheetApp.openById(tenantId);require_(!book.getId||book.getId()===tenantId,'Opened organization spreadsheet does not match org-1.');
+  const sheet=book.getSheetByName('settings');require_(sheet,'Organization settings sheet is missing.');
+  const values=sheet.getDataRange().getValues();require_(JSON.stringify(values[0]||[])===JSON.stringify(SCHEMA.settings),'Unexpected organization settings columns.');
+  const matches=[];for(let index=1;index<values.length;index++)if(values[index][0]==='organizationBranding')matches.push(index+1);
+  require_(matches.length<=1,'Organization branding setting is duplicated.');
+  let branding;if(matches.length){try{branding=JSON.parse(String(values[matches[0]-1][1]||'{}'));}catch(_){throw Error('Organization branding setting is invalid.');}}
+  else branding={name:String(organization.name||'').trim(),theme:organizationTheme_({},'','system')};
+  require_(branding&&typeof branding==='object'&&!Array.isArray(branding)&&typeof branding.name==='string'&&branding.name.trim(),'Organization branding name is missing.');
+  const storedTheme=branding.theme&&typeof branding.theme==='object'&&!Array.isArray(branding.theme)?branding.theme:branding,theme=organizationTheme_(storedTheme,storedTheme.updatedAt||matches.length&&values[matches[0]-1][2],storedTheme.updatedBy||matches.length&&values[matches[0]-1][3]||'system');
+  require_(theme&&Number(theme.version)===1&&brandingHex_(theme.primaryColor)&&brandingHex_(theme.secondaryColor)&&brandingHex_(theme.accentColor),'Organization branding theme is invalid.');
+  let currentLogo=null;try{currentLogo=validateRegistrationLogo_(branding.logo||'');}catch(_){currentLogo=null;}
+  if(currentLogo&&currentLogo.mime){console.log('seedSawaiLogo: skipped; org-1 already has a valid logo.');return {organizationId:'org-1',status:'already-present'};}
+  const validated=validateRegistrationLogo_(SAWAI_LOGO_DATA_),updated={...branding,logo:'data:'+validated.mime+';base64,'+validated.base64};
+  const now=new Date().toISOString();
+  if(matches.length){sheet.getRange(matches[0],2).setValue(JSON.stringify(updated));sheet.getRange(matches[0],3,1,2).setValues([[now,'seedSawaiLogo']]);}
+  else sheet.getRange(sheet.getLastRow()+1,1,1,SCHEMA.settings.length).setValues([['organizationBranding',JSON.stringify(updated),now,'seedSawaiLogo']]);
+  try{CacheService.getScriptCache().remove('org:'+encodeURIComponent('org-1')+':settings:v1');}catch(_){ }
+  console.log(matches.length?'seedSawaiLogo: saved Sawai Associates logo to org-1 organizationBranding.':'seedSawaiLogo: created the missing org-1 organizationBranding setting with the registry name and default theme, then saved the logo.');
+  return {organizationId:'org-1',status:matches.length?'saved':'created'};
+ }finally{lock.releaseLock();}
+}
+
 function masterSpreadsheet_() {
  const properties=PropertiesService.getScriptProperties(), configured=properties.getProperty('MASTER_SPREADSHEET_ID');
  require_(typeof configured==='string'&&configured.trim(),'Set MASTER_SPREADSHEET_ID in Script Properties.');
@@ -36,29 +72,87 @@ function validateMasterSheet_(sheet,name) {
 function setupMaster() {
  const lock=LockService.getScriptLock();lock.waitLock(30000);
  try {
-  const book=masterSpreadsheet_(),missing=[];
+  const book=masterSpreadsheet_(),missing=[],createdTabs=[];
    Object.keys(MASTER_SCHEMAS_).forEach(name=>{
     const sheet=book.getSheetByName(name);
-    if(!sheet)missing.push(name);else{
+    if(!sheet)missing.push(name);else if(sheet.getLastRow()===0){sheet.getRange(1,1,1,MASTER_SCHEMAS_[name].length).setValues([MASTER_SCHEMAS_[name]]);sheet.setFrozenRows(1);createdTabs.push(name+' (headers)');}else{
      const headers=sheet.getDataRange().getValues()[0]||[],expected=MASTER_SCHEMAS_[name],priorRegistration=expected.slice(0,-1);
      if(name==='RegistrationRecords'&&JSON.stringify(headers)===JSON.stringify(priorRegistration))sheet.getRange(1,expected.length,1,1).setValues([[expected.at(-1)]]);
      else validateMasterSheet_(sheet,name);
     }
    });
-  missing.forEach(name=>{const sheet=book.insertSheet(name);sheet.appendRow(MASTER_SCHEMAS_[name]);sheet.setFrozenRows(1);});
-  return {created:true,tabs:Object.keys(MASTER_SCHEMAS_)};
+  missing.forEach(name=>{const sheet=book.insertSheet(name);sheet.appendRow(MASTER_SCHEMAS_[name]);sheet.setFrozenRows(1);createdTabs.push(name);});
+  PropertiesService.getScriptProperties().setProperty('MASTER_SPREADSHEET_ID',String(book.getId()));
+  console.log('Setup complete. Tabs created: '+(createdTabs.join(', ')||'none (all required tabs already exist).'));
+  return {created:createdTabs.length>0,tabs:Object.keys(MASTER_SCHEMAS_),createdTabs};
  } finally {lock.releaseLock();}
 }
 
 function masterRows_(name) {
  require_(Object.prototype.hasOwnProperty.call(MASTER_SCHEMAS_,name),'Unknown Master tab.');
- const sheet=masterSpreadsheet_().getSheetByName(name);require_(sheet,'Run setupMaster() before using the organization registry.');
+ const sheet=masterSpreadsheet_().getSheetByName(name);require_(sheet,"Master spreadsheet is missing required tab '"+name+"'. Run setupMaster() before using the organization registry.");
  validateMasterSheet_(sheet,name);
  return sheet.getDataRange().getValues().slice(1).filter(row=>row[0]).map(row=>Object.fromEntries(MASTER_SCHEMAS_[name].map((key,index)=>[key,row[index]])));
 }
 
 function activeOrganizations_() {
  return masterRows_('Organizations').filter(row=>String(row.status).toLowerCase()==='active').map(row=>({id:String(row.organizationId||''),spreadsheetId:String(row.spreadsheetId||'')}));
+}
+
+function organizationRegistryRows_(organizationId){
+ const id=String(organizationId||'');require_(id&&id.length<=120,'Invalid organization ID.');
+ let cache=null;const key='org-registry-v1:'+encodeURIComponent(id);let rows;
+ try{cache=CacheService.getScriptCache();const stored=cache.get(key);if(stored){rows=JSON.parse(stored);if(Array.isArray(rows))return rows;}}catch(_){try{cache&&cache.remove(key);}catch(__){ }}
+ rows=masterRows_('Organizations');
+ try{cache=cache||CacheService.getScriptCache();cache.put(key,JSON.stringify(rows),300);const indexKey='org-registry-v1:index';let ids=[];try{ids=JSON.parse(cache.get(indexKey)||'[]');}catch(_){}if(!Array.isArray(ids))ids=[];if(!ids.includes(id)){ids.push(id);cache.put(indexKey,JSON.stringify(ids),300);}}catch(_){ }
+ return rows;
+}
+function clearOrganizationRegistryCache_(){
+ const cache=CacheService.getScriptCache(),indexKey='org-registry-v1:index';let ids=[];try{ids=JSON.parse(cache.get(indexKey)||'[]');}catch(_){}if(Array.isArray(ids))ids.forEach(id=>cache.remove('org-registry-v1:'+encodeURIComponent(String(id))));cache.remove(indexKey);
+}
+
+// Owner-run, repeatable additive migration. It appends only the new final header and leaves all row data in place.
+function migrateEmployeeDateOfBirthSchema() {
+ const lock=LockService.getScriptLock();lock.waitLock(30000);
+ try {
+  const expected=SCHEMA.employees,legacy=expected.slice(0,-1),organizations=masterRows_('Organizations').filter(row=>String(row.spreadsheetId||'')).map(row=>({id:String(row.organizationId||''),spreadsheetId:String(row.spreadsheetId||'')})),results=[]; const configured=PropertiesService.getScriptProperties().getProperty('TEST_RESOURCE_ALLOWLIST');let allowedIds=null;if(configured){try{allowedIds=JSON.parse(configured).organizationSpreadsheetIds;}catch(_){throw Error('TEST resource allowlist is invalid.');}}
+  organizations.forEach(organization=>{
+   require_(organization.spreadsheetId&&organization.spreadsheetId!==masterSpreadsheet_().getId()&&(!allowedIds||allowedIds.includes(organization.spreadsheetId)),'Organization spreadsheet configuration is invalid or outside the TEST allowlist.');
+   const book=SpreadsheetApp.openById(organization.spreadsheetId),sheet=book.getSheetByName('employees');require_(sheet,'Organization employees sheet is missing.');
+   const headers=sheet.getDataRange().getValues()[0]||[];
+   if(JSON.stringify(headers)===JSON.stringify(expected)){results.push({organizationId:organization.id,status:'already-current'});return;}
+   require_(JSON.stringify(headers)===JSON.stringify(legacy),'Unexpected employee columns for organization '+organization.id+'. No data was changed.');
+   sheet.getRange(1,expected.length,1,1).setNumberFormat('@').setValue(expected[expected.length-1]);
+   if(sheet.getLastRow()>1)sheet.getRange(2,expected.length,sheet.getLastRow()-1,1).setNumberFormat('@');
+   results.push({organizationId:organization.id,status:'migrated'});
+  });
+  return {migrated:results.filter(row=>row.status==='migrated').length,organizations:results};
+ } finally {lock.releaseLock();}
+}
+
+// TEST owner-run additive migration. Requires an exact TEST-only allowlist and is safe to repeat.
+function migrateAttendanceLateMarkSchema(){
+ const lock=LockService.getScriptLock();lock.waitLock(30000);
+ try{
+  const raw=PropertiesService.getScriptProperties().getProperty('TEST_RESOURCE_ALLOWLIST');require_(raw,'TEST_RESOURCE_ALLOWLIST is required.');let allow;try{allow=JSON.parse(raw);}catch(_){throw Error('TEST resource allowlist is invalid.');}
+  const masterId=PropertiesService.getScriptProperties().getProperty('MASTER_SPREADSHEET_ID'),projectId=ScriptApp.getScriptId();require_(allow&&allow.scriptId===projectId&&allow.masterSpreadsheetId===masterId&&Array.isArray(allow.organizationSpreadsheetIds)&&allow.organizationSpreadsheetIds.length>0,'Current project or Master spreadsheet is outside the TEST allowlist.');
+  const organizations=masterRows_('Organizations').filter(row=>String(row.spreadsheetId||'')),allIds=organizations.map(row=>String(row.spreadsheetId));require_(new Set(allow.organizationSpreadsheetIds).size===allow.organizationSpreadsheetIds.length&&allIds.every(id=>allow.organizationSpreadsheetIds.includes(id))&&allow.organizationSpreadsheetIds.every(id=>allIds.includes(id)),'Organization spreadsheet list does not exactly match the TEST allowlist.');
+  const results=[];organizations.forEach(org=>{const id=String(org.spreadsheetId),book=SpreadsheetApp.openById(id),sheet=book.getSheetByName('attendance');require_(sheet,'Attendance sheet missing for organization '+org.organizationId+'.');const values=sheet.getDataRange().getValues(),headers=values[0]||[],expected=SCHEMA.attendance;require_(headers.length<=expected.length&&headers.every((value,index)=>value===expected[index]),'Unexpected attendance columns for organization '+org.organizationId+'.');const alreadyCurrent=headers.length===expected.length;for(let index=headers.length;index<expected.length;index++)sheet.getRange(1,index+1,1,1).setValue(expected[index]);for(let r=1;r<values.length;r++){const row=values[r];if(row[9])continue;const checkIn=row[3];let lateMinutes=0;if(checkIn){const stamp=checkIn instanceof Date?checkIn:new Date(checkIn);if(!isNaN(stamp.getTime())){const clock=Utilities.formatDate(stamp,'Asia/Kolkata','HH:mm'),minute=Number(clock.slice(0,2))*60+Number(clock.slice(3));lateMinutes=Math.max(0,minute-585);}}if(headers.length<7)sheet.getRange(r+1,7).setValue('');sheet.getRange(r+1,8,1,3).setValues([[lateMinutes,'','09:30']]);}results.push({organizationId:String(org.organizationId),status:alreadyCurrent?'already-current':'migrated'});});
+  return {migrated:results.filter(row=>row.status==='migrated').length,organizations:results};
+ }finally{lock.releaseLock();}
+}
+
+// TEST owner-run additive migration for meeting invitees and urgency. Exact allowlist required; safe to repeat.
+function migrateMeetingUrgencySchema(){
+ const lock=LockService.getScriptLock();lock.waitLock(30000);
+ try{
+  const raw=PropertiesService.getScriptProperties().getProperty('TEST_RESOURCE_ALLOWLIST');require_(raw,'TEST_RESOURCE_ALLOWLIST is required.');let allow;try{allow=JSON.parse(raw);}catch(_){throw Error('TEST resource allowlist is invalid.');}
+  const masterId=PropertiesService.getScriptProperties().getProperty('MASTER_SPREADSHEET_ID'),projectId=ScriptApp.getScriptId();require_(allow&&allow.scriptId===projectId&&allow.masterSpreadsheetId===masterId&&Array.isArray(allow.organizationSpreadsheetIds)&&allow.organizationSpreadsheetIds.length>0,'Current project or Master spreadsheet is outside the TEST allowlist.');
+  const organizations=masterRows_('Organizations').filter(row=>String(row.spreadsheetId||'')),allIds=organizations.map(row=>String(row.spreadsheetId));require_(new Set(allow.organizationSpreadsheetIds).size===allow.organizationSpreadsheetIds.length&&allIds.every(id=>allow.organizationSpreadsheetIds.includes(id))&&allow.organizationSpreadsheetIds.every(id=>allIds.includes(id)),'Organization spreadsheet list does not exactly match the TEST allowlist.');
+  const expected=SCHEMA.meetings,targets=organizations.map(org=>{const book=SpreadsheetApp.openById(String(org.spreadsheetId)),sheet=book.getSheetByName('meetings');require_(sheet,'Meetings sheet missing for organization '+org.organizationId+'.');const values=sheet.getDataRange().getValues(),headers=values[0]||[];require_(headers.length<=expected.length&&headers.every((value,index)=>value===expected[index]),'Unexpected meetings columns for organization '+org.organizationId+'. No data was changed.');const employeeSheet=book.getSheetByName('employees'),employeeRows=employeeSheet?employeeSheet.getDataRange().getValues():[];return {org,sheet,values,headers,employeeRows};}),results=[];
+  targets.forEach(({org,sheet,values,headers,employeeRows})=>{const originalLength=headers.length;for(let index=headers.length;index<expected.length;index++)sheet.getRange(1,index+1,1,1).setValue(expected[index]);if(values.length>1&&originalLength<expected.length){for(let row=1;row<values.length;row++){let departments=[];try{const parsed=JSON.parse(String(values[row][9]||'[]'));departments=Array.isArray(parsed)?parsed.map(String):[];}catch{departments=String(values[row][9]||'').split(',').map(value=>value.trim()).filter(Boolean);}const active=employeeRows.slice(1).filter(person=>person[0]&&person[5]==='Active'&&(!departments.length||departments.includes(String(person[4]||'')))).map(person=>String(person[0]));if(originalLength<17)sheet.getRange(row+1,17,1,1).setValue(JSON.stringify(active));if(originalLength<18)sheet.getRange(row+1,18,1,1).setValue(false);if(originalLength<19)sheet.getRange(row+1,19,1,1).setValue('');}}results.push({organizationId:String(org.organizationId),status:originalLength===expected.length?'already-current':'migrated'});});
+  return {migrated:results.filter(row=>row.status==='migrated').length,organizations:results};
+ }finally{lock.releaseLock();}
 }
 
 function organizationForEmail_(value) {
@@ -71,12 +165,23 @@ function organizationForEmail_(value) {
 function ensureOrganizationUser_(value,organizationId) {
  const email=email_(value),rows=masterRows_('OrgUsers'),matches=rows.filter(row=>String(row.email).trim().toLowerCase()===email);
  require_(matches.length<=1,'Email is assigned to multiple organizations.');
- if(matches.length){require_(String(matches[0].organizationId)===organizationId,'Email is already assigned to another organization.');return;}
+ if(matches.length){require_(String(matches[0].organizationId)===organizationId,'Email is already assigned to another organization.');return false;}
  masterSpreadsheet_().getSheetByName('OrgUsers').appendRow([email,organizationId,new Date().toISOString()]);
+ return true;
+}
+
+function removeOrganizationUser_(value,organizationId) {
+ const email=email_(value),sheet=masterSpreadsheet_().getSheetByName('OrgUsers'),values=sheet.getDataRange().getValues(),matches=[];
+ for(let index=1;index<values.length;index++)if(String(values[index][0]).trim().toLowerCase()===email)matches.push({index,row:values[index]});
+ require_(matches.length<=1,'Email is assigned to multiple organizations.');
+ if(!matches.length)return false;
+ require_(String(matches[0].row[1])===organizationId,'Email is already assigned to another organization.');
+ sheet.deleteRow(matches[0].index+1);
+ return true;
 }
 
 function activeOrganizationById_(organizationId) {
- const organizations=masterRows_('Organizations'),matches=organizations.filter(row=>String(row.organizationId)===organizationId);
+ const organizations=organizationRegistryRows_(organizationId),matches=organizations.filter(row=>String(row.organizationId)===organizationId);
  require_(matches.length===1,'Organization context is missing or invalid.');
  const organization=matches[0];if(organization.status!=='Active')throw authError_();
  require_(typeof organization.spreadsheetId==='string'&&organization.spreadsheetId.trim(),'Organization spreadsheet is not configured.');

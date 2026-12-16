@@ -42,6 +42,13 @@
 .orgregister-submit{width:100%;min-height:43px;justify-content:center;border-color:var(--brand);background:var(--brand);color:#fff;font-size:12px}
 .orgregister-submit:hover{border-color:var(--brand);background:var(--brand);color:var(--brand-contrast)}
 .orgregister-submit:disabled{opacity:.7}
+.orgregister-form .orgregister-terms{display:grid!important;grid-template-columns:16px minmax(0,1fr);align-items:start;justify-content:start;gap:9px;width:100%;color:#576680;line-height:1.6;text-align:left}
+.orgregister-form .orgregister-terms input[type=checkbox]{width:16px;height:16px;min-height:16px;flex:0 0 16px;margin:2px 0 0;padding:0;accent-color:var(--brand,#e6007e);cursor:pointer}
+.orgregister-form .orgregister-terms span{min-width:0;text-align:left}
+.orgregister-terms a,.legal-footer a{color:#e6007e;font-weight:700;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.orgregister-terms a:hover,.legal-footer a:hover{color:#b80065}
+.orgregister-terms a:focus-visible{outline:2px solid #e6007e;outline-offset:2px}
+:root[data-theme=dark] .orgregister{background:#0c1728;color:#e8edf6}:root[data-theme=dark] .orgregister-card,:root[data-theme=dark] .orgregister-samples,:root[data-theme=dark] .orgregister-success-card{background:#142238;border-color:#2c3b53;color:#e8edf6}:root[data-theme=dark] .orgregister-heading h2,:root[data-theme=dark] .orgregister-samples h2,:root[data-theme=dark] .orgregister-success-card h1{color:#f1f4fa}:root[data-theme=dark] .orgregister-heading p,:root[data-theme=dark] .orgregister-samples p,:root[data-theme=dark] .orgregister-form>label,:root[data-theme=dark] .orgregister-row>label,:root[data-theme=dark] .orgregister-upload>label,:root[data-theme=dark] .orgregister-terms{color:#b9c5d9}:root[data-theme=dark] .orgregister-form input:not([type=checkbox]),:root[data-theme=dark] .orgregister-form textarea,:root[data-theme=dark] .orgregister-form select{background:#101c2e;border-color:#39465c;color:#eff4fc}:root[data-theme=dark] .orgregister-password{border-color:#39465c}:root[data-theme=dark] .orgregister-password button{background:transparent;color:#d4dcec}
 .orgregister-error,.orgregister-success{margin:0 0 14px;padding:11px 13px;border-radius:7px;font-size:11px;line-height:1.5}
 .orgregister-error{border:1px solid #f3c7d2;background:#fff0f3;color:#b93456}
 .orgregister-success{border:1px solid #bce7d7;background:#effaf5;color:#23795c}

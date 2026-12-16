@@ -1,22 +1,21 @@
-# TeamPulse - this Sheet is already configured
+# TeamPulse Apps Script deployment and spreadsheet setup
 
-Sheet: https://docs.google.com/spreadsheets/d/1zsY6TWHvstFcN39kAGQziLwJG-jztdGwllS3SU-RxLs/edit
 
 Builds produce the local upload package. Updating the live deployment and verifying real Sheet writes are separate steps.
 
 ## Remaining account steps
 
-1. Open the linked Sheet in your Google account. Select Extensions > Apps Script.
-2. Run `npm run build`, then paste deployment/Code.gs into the editor's Code.gs. It already contains the backend, authentication and bcrypt library; do not also add separate Auth.gs/Bcrypt.gs copies. Add an HTML file named Index and paste Index.html.
+1. Open the standalone TeamPulse Apps Script project in the Apps Script editor.
+2. Run `npm run build` locally, then paste deployment/Code.gs into the editor's Code.gs. It contains the backend, authentication and bcrypt library; do not also add separate Auth.gs/Bcrypt.gs copies. Add an HTML file named Index and paste Index.html.
 3. Project Settings: enable the manifest and replace appsscript.json with the supplied manifest.
-4. Script Properties: add ADMIN_EMAIL (your email) and ADMIN_INITIAL_PASSWORD (a new TeamPulse password of at least 12 characters, maximum 72 UTF-8 bytes). Enter the password privately in Google, not in chat. SPREADSHEET_ID is already configured in Code.gs and does not need another property.
-5. Select setup from the function dropdown and click Run. Approve the requested Google spreadsheet permission. Setup creates employees, projects, tasks, attendance, worklogs, leaves, announcements, messages, settings, accessEvents, audit, credentials and sessions tabs. The initial password is hashed, then removed from Script Properties.
+4. In Project Settings > Script Properties, set `MASTER_SPREADSHEET_ID` to `PASTE_FRESH_2026_SHEET_ID` (replace the placeholder with the copied Master spreadsheet's ID) and set `ADMIN_EMAIL` to an email already mapped in that Master registry. The Master `Organizations` row's `spreadsheetId` must point to the separate copied tenant workbook. Keep those two IDs different. Normal runtime reads tenant IDs from the Master registry; `SPREADSHEET_ID` is for the legacy migration tools only. Set `ADMIN_INITIAL_PASSWORD` only when creating an Admin with no existing credential.
+5. Select `setup` from the function dropdown and click Run. Approve spreadsheet permissions when Google asks. `setup()` first ensures the Master registry tabs, then creates missing organization tabs and headers (or headers on an empty tab) without replacing rows. It logs the tabs it created. Existing Master registry tabs include Organizations, OrgUsers and the registration/session/audit tabs; organization tabs are defined by `SCHEMA` in apps-script/Code.gs. If the Admin email is not mapped in the Master registry, update the copied registry rather than creating an organization ID in code.
 6. Deploy > New deployment > Web app. Execute as yourself. Set Who has access to Anyone (not Anyone with a Google account), as approved by the owner. Existing deployments: Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy. Upload the supplied manifest as well if needed. The live setting must be saved in Google; changing local files alone does not update it. Open the returned /exec URL and log in with the initial Admin credentials.
 7. Test a new account: new email > create password/profile > approve in Employees as Admin > log in as that employee > punch in/out. Check the corresponding spreadsheet rows. Create a project/task as Admin and verify those rows too.
 
 If organization policy prevents the Anyone option, the owner must resolve that policy restriction. Keep the underlying spreadsheet private.
 
-For local development after a reachable deployment is available, set APPS_SCRIPT_URL in .env.local and restart npm run dev. The proxy can connect only after Google allows requests without a Google browser session. TeamPulse itself still validates app sessions.
+For local development after a reachable deployment is available, set `APPS_SCRIPT_URL` in `.env.local` to the new Web App `/exec` URL and restart `npm run dev`. For Vercel, update the server-side `APPS_SCRIPT_URL` environment variable and redeploy the frontend. There is no `VITE_API_URL` setting; do not expose the Apps Script URL in a `VITE_*` variable. The proxy can connect only after Google allows requests without a Google browser session. TeamPulse itself still validates app sessions.
 
 To regenerate this folder after changes:
 

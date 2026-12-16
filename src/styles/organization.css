@@ -1,5 +1,6 @@
 .brandmark,.neutral-brandmark{display:grid;place-items:center;flex:0 0 auto;width:38px;height:38px;border-radius:11px;background:var(--brand);color:var(--brand-contrast);font:800 21px Manrope,sans-serif}
 .brand-highlight{color:var(--brand)}
+.legal-footer-links{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}.legal-footer-links a{color:#e6007e;font-weight:700;text-decoration:underline;text-underline-offset:3px}.legal-footer-links a:hover{color:#b80065}.authpage .authfooter{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .brand small{max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c6cfdf}
 .sidebar nav button.active{background:var(--brand);color:var(--brand-contrast);box-shadow:none}
 .primary{color:var(--brand-contrast)}
@@ -140,4 +141,9 @@
 :root[data-theme=dark] .primary,:root[data-theme=dark] nav button.active{color:var(--brand-contrast)}
 @media(max-width:800px){.authpreferences{top:12px;right:12px}.authstory>.authbrand{margin-bottom:32px}.authmobilebrand{display:block}.orgadmin-page,.audit-page{padding:22px 16px 36px}.orgadmin-page .pagetitle{align-items:flex-start;flex-direction:column}.orgadmin-drawer{width:min(480px,100%);border-radius:15px 15px 0 0;margin-top:auto;height:auto;max-height:90dvh}.orgsettings{padding:20px}}
 @media(max-width:560px){.organization-status-card,.orgregister-success-card{padding:24px 19px}.organization-status-card h1,.orgregister-success-card h1{font-size:21px}.orgadmin-filters,.audit-controls{align-items:stretch;flex-direction:column}.orgadmin-filters .search,.audit-controls .search{min-width:0;width:100%}.orgadmin-filters>label:not(.search),.audit-controls>label{width:100%}.orgadmin-filters select,.audit-controls input{width:100%}.orgadmin-toggle{font-size:10px}.profilefields,.orgsettings-branding{grid-template-columns:1fr}.orgsettings-branding{align-items:stretch}.orgsettings{padding:18px 14px}.orgsettings-workingdays>div{gap:9px}.orgsettings-links{align-items:flex-start;gap:10px;flex-direction:column}.orgadmin-detailbody{padding:8px 18px 24px}}
+.invite-terms{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:9px;color:var(--text,#40506a);font-size:11px;line-height:1.6}
+.invite-terms input[type=checkbox]{width:16px;height:16px;min-height:16px;margin:2px 0 0;padding:0;accent-color:#e6007e}
+.invite-terms a{color:#e6007e;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.invite-terms-error{margin:-7px 0 0;color:#b42348;font-size:10px;line-height:1.5}
+:root[data-theme=dark] .invite-terms{color:#d4dcec}
 @media(prefers-reduced-motion:reduce){.orgregister-submit,.primary{scroll-behavior:auto;transition:none}}

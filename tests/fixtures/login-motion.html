@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+ <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TeamPulse login motion check</title></head>
+ <body>
+  <div id="root"></div>
+  <script>
+   window.fetch=async(resource,options={})=>{
+    if(String(resource)!=='/api/teampulse')return new Response('{}',{status:404});
+    const {action}=JSON.parse(options.body||'{}');
+    return new Response(JSON.stringify({ok:true,data:action==='checkAccount'?{continue:true}:{}}),{status:200,headers:{'Content-Type':'application/json'}});
+   };
+  </script>
+  <script type="module" src="/tests/fixtures/login-motion.jsx"></script>
+ </body>
+</html>

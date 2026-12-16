@@ -9,6 +9,7 @@ test('invitation route is no-store/no-referrer and withholds invite details unti
  assert.match(main,/invitationDashboardRoute/);
  assert.match(main,/server-bootstrap/);
  assert.match(main,/initialToken=\{serverBootstrap\.token\|\|routeParams\.get\('token'\)/);
+ assert.match(main,/initialLoginUrl=\{serverBootstrap\.loginUrl\|\|''\}/);
  const code=fs.readFileSync('apps-script/Code.gs','utf8');
  assert.match(code,/function doGet\(e\)/);
  assert.match(code,/e&&e\.parameter/);
@@ -18,6 +19,7 @@ test('invitation route is no-store/no-referrer and withholds invite details unti
  assert.ok(code.includes("position<0?html+bootstrapHtml"));
  assert.ok(code.includes('bootstrap.evaluate().getContent()'));
  assert.match(code,/bootstrap\.invitationBootstrap=JSON\.stringify/);
+ assert.match(code,/JSON\.stringify\(\{page,token,loginUrl\}\)/);
  assert.doesNotMatch(code,/createTemplateFromFile\('Index'\)/);
  assert.match(code,/\\\\u003c/);
  const generatedIndex=fs.readFileSync('deployment/Index.html','utf8');
@@ -31,9 +33,11 @@ test('invitation route is no-store/no-referrer and withholds invite details unti
  const auth=fs.readFileSync('apps-script/Auth.gs','utf8');
  assert.match(auth,/getProperty\('INVITATION_BASE_URL'\)/);
  assert.match(auth,/page=accept-invitation&token=/);
+ assert.match(auth,/invitationFrontendBase_/);assert.match(auth,/teampulse-multiple-org\.vercel\.app/);
+ assert.match(auth,/sendInvitationEmail_\(invitation,token,user,p\.invitationBaseUrl\)/);
  assert.match(fs.readFileSync('src/App.jsx','utf8'),/invitationsEnabled=\{!demoMode\}/);
  const config=JSON.parse(fs.readFileSync('vercel.json','utf8'));
- assert.ok(config.rewrites.some(rule=>rule.source==='/accept-invitation'&&rule.destination==='/index.html'));
+ assert.ok(config.rewrites.some(rule=>rule.source==='/(.*)'&&rule.destination==='/index.html'));
  const headers=config.headers.find(rule=>rule.source==='/accept-invitation')?.headers||[];
  assert.ok(headers.some(header=>header.key==='Cache-Control'&&header.value==='no-store'));
  assert.ok(headers.some(header=>header.key==='Referrer-Policy'&&header.value==='no-referrer'));
@@ -42,12 +46,14 @@ test('invitation route is no-store/no-referrer and withholds invite details unti
  assert.doesNotMatch(pageSource,/localStorage|console\.(log|error)|analytics/i);
  assert.match(pageSource,/initialToken\|\|new URLSearchParams\(window\.location\.search\)\.get\('token'\)/);
  assert.match(pageSource,/searchParams\.delete\('token'\)/);
- assert.match(pageSource,/set\('page','invitation-dashboard'\)/);
+ assert.match(pageSource,/setSession\(''\)/);
+ assert.match(pageSource,/initialLoginUrl\|\|'\/'/);
+ assert.doesNotMatch(pageSource,/set\('page','invitation-dashboard'\)/);
  globalThis.sessionStorage={getItem:()=>null,setItem(){},removeItem(){}};
  const {createServer}=await import('vite');
  const React=await import('react');
  const {renderToStaticMarkup}=await import('react-dom/server');
- const server=await createServer({server:{middlewareMode:true},appType:'custom'});
+ const server=await createServer({configFile:false,envDir:false,root:process.cwd(),server:{middlewareMode:true},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
  t.after(async()=>{await server.close();delete globalThis.sessionStorage;});
  const {default:Screen}=await server.ssrLoadModule('/src/pages/AcceptInvitation.jsx');
  const markup=renderToStaticMarkup(React.createElement(Screen));

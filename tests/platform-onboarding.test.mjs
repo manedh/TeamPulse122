@@ -136,8 +136,11 @@ test('platform and tenant sessions are isolated and platform responses expose no
 
 test('platform login applies per-email failed-password lockout and expiring sessions',()=>{
  const b=backend();b.ctx.setupMaster();b.masterSheets.PlatformAdmins.push(['platform-admin',adminEmail,bcrypt.hashSync(password,12),'Active',new Date().toISOString(),'']);
- for(let index=0;index<5;index++)assert.match(b.callPlatform('platformLogin',{email:adminEmail,password:'wrong-password-123'},'').error,/incorrect/);
+ for(let index=0;index<5;index++)assert.equal(b.callPlatform('platformLogin',{email:adminEmail,password:'wrong-password-123'},'').error,'Invalid email or password');
  assert.match(b.callPlatform('platformLogin',{email:adminEmail,password},'').error,/Too many failed attempts/);
+ const companyUser=backend();companyUser.ctx.setupMaster();companyUser.masterSheets.OrgUsers.push(['employee@example.test','org-demo']);
+ assert.equal(companyUser.callPlatform('platformLogin',{email:'employee@example.test',password:'employee-password-1'},'').error,'Invalid email or password');
+ assert.equal(companyUser.callPlatform('platformLogin',{email:'company-admin@example.test',password:'company-password-1'},'').error,'Invalid email or password');
  const fresh=backend(),token=platform(fresh),session=fresh.masterSheets.PlatformSessions[1];session[2]='2000-01-01T00:00:00.000Z';
  assert.equal(fresh.callPlatform('listOrganizations',{},token).ok,false);
 });
@@ -148,13 +151,26 @@ test('approval creates one spreadsheet in the managed folder, moves the existing
  const first=b.callPlatform('approveOrganization',{id},token);assert.equal(first.ok,true,first.error);
  const spreadsheetId=b.masterSheets.Organizations.at(-1)[10];assert.ok(spreadsheetId);
  const second=b.callPlatform('approveOrganization',{id},token);assert.equal(second.ok,true,second.error);
- const owned=[...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='TeamPulse - New Example Co');assert.equal(owned.length,1);
+ const owned=[...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='New Example Co');assert.equal(owned.length,1);
  assert.equal(b.masterSheets.Organizations.at(-1)[9],'Active');assert.equal(b.masterSheets.OrgUsers.at(-1)[0],admin);
  const registration=b.masterSheets.RegistrationRecords[1];assert.equal(registration[25],'Active');assert.ok(registration[29]);
  assert.ok(b.driveFiles.get(spreadsheetId).parents.has(registration[29]));
  const tenant=b.tenantSheets[spreadsheetId],headers=Array.from(b.schemas.employees);assert.equal(tenant.employees.length,2);assert.deepEqual(tenant.employees[0],headers);
  const credentials=tenant.credentials;assert.equal(credentials.length,2);assert.equal(credentials[1][3],b.masterSheets.RegistrationRecords[1][13]);
  assert.equal(b.emails.filter(message=>message.subject.includes('approval')).length,1);
+});
+
+test('provisioning retry preserves an existing spreadsheet title and ID',async()=>{
+ const b=backend(),token=platform(b),{id}=await registerAndVerify(b),original=b.ctx.provisioningStateStep_.bind(b.ctx);let interrupted=false;
+ b.ctx.provisioningStateStep_=(record,step,changes,writer)=>{const saved=original(record,step,changes,writer);if(step==='SpreadsheetCreated'&&!interrupted){interrupted=true;throw Error('simulated interruption after spreadsheet ID was saved');}return saved;};
+ const first=b.callPlatform('approveOrganization',{id},token);assert.equal(first.ok,false);assert.equal(first.code,'PROVISION_REGISTRY_UPDATE_FAILED');
+ b.ctx.provisioningStateStep_=original;
+ const registration=b.masterSheets.RegistrationRecords.find(row=>row[0]===id),spreadsheetId=registration[26],file=b.driveFiles.get(spreadsheetId);assert.ok(spreadsheetId);assert.equal(file.name,'New Example Co');
+ file.name='TeamPulse - New Example Co';
+ const retried=b.callPlatform('approveOrganization',{id},token);assert.equal(retried.ok,true,retried.error);
+ assert.equal(b.masterSheets.Organizations.find(row=>row[0]===id)[10],spreadsheetId);
+ assert.equal(b.driveFiles.get(spreadsheetId).name,'TeamPulse - New Example Co');
+ assert.equal([...b.driveFiles.values()].filter(item=>item.mime==='application/vnd.google-apps.spreadsheet').length,1);
 });
 
 test('approval resumes after interruption at every persisted provisioning state',async()=>{
@@ -166,7 +182,7 @@ test('approval resumes after interruption at every persisted provisioning state'
   const retry=b.callPlatform('approveOrganization',{id},token);assert.equal(retry.ok,true,target+': '+retry.error);
   const org=b.masterSheets.Organizations.find(row=>row[0]===id),registration=b.masterSheets.RegistrationRecords.find(row=>row[0]===id),spreadsheetId=registration[26],tenant=b.tenantSheets[spreadsheetId];
   assert.equal(org[9],'Active',target);assert.equal(registration[25],'Active',target);assert.ok(registration[29],target);
-  assert.equal([...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='TeamPulse - New Example Co').length,1,target);
+  assert.equal([...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='New Example Co').length,1,target);
   assert.equal(tenant.employees.filter(row=>row[2]===admin).length,1,target);assert.equal(tenant.credentials.filter(row=>row[2]===admin).length,1,target);
   assert.equal(b.masterSheets.OrgUsers.filter(row=>row[0]===admin).length,1,target);
  }
@@ -176,7 +192,7 @@ test('Drive provisioning uses saved file IDs, Advanced Drive, and the drive.file
  const source=await readFile(path.join(root,'apps-script/Platform.gs'),'utf8'),manifest=JSON.parse(await readFile(path.join(root,'apps-script/appsscript.json'),'utf8'));
  assert.match(source,/Drive\.Files\.create/);assert.match(source,/Drive\.Files\.get/);assert.match(source,/Drive\.Files\.update/);
  assert.doesNotMatch(source,/getFilesByName|getFoldersByName|DriveApp/);
- assert.match(source,/appProperties has \{ key='teamPulseProvisioningKey'/);assert.match(source,/Drive\.Files\.create\(\{name:'TeamPulse - '\+record\.companyName,mimeType:DRIVE_SHEET_MIME_/);
+ assert.match(source,/appProperties has \{ key='teamPulseProvisioningKey'/);assert.match(source,/Drive\.Files\.create\(\{name:record\.companyName,mimeType:DRIVE_SHEET_MIME_/);
  assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/drive.file'));
  assert.ok(!manifest.oauthScopes.includes('https://www.googleapis.com/auth/drive'));
  assert.ok(manifest.dependencies.enabledAdvancedServices.some(service=>service.userSymbol==='Drive'&&service.serviceId==='drive'&&service.version==='v3'));
@@ -189,7 +205,7 @@ test('failed tenant setup remains Pending and a retry reuses its only created sp
  const spreadsheetId=b.masterSheets.Organizations.at(-1)[10];assert.ok(spreadsheetId);
  b.ctx.append_=originalAppend;
  const retry=b.callPlatform('approveOrganization',{id},token);assert.equal(retry.ok,true,retry.error);
- assert.equal([...b.driveFiles.values()].filter(file=>file.name==='TeamPulse - New Example Co').length,1);
+ assert.equal([...b.driveFiles.values()].filter(file=>file.name==='New Example Co').length,1);
  assert.equal(b.masterSheets.Organizations.at(-1)[9],'Active');
 });
 
@@ -198,7 +214,7 @@ test('retry recovers a spreadsheet created before its registry ID could be saved
  b.ctx.Drive.Files.create=(resource,...args)=>{const created=originalCreate(resource,...args);if(resource.mimeType==='application/vnd.google-apps.spreadsheet'&&!interrupted){interrupted=true;throw Error('simulated response interruption after file creation');}return created;};
  const failed=b.callPlatform('approveOrganization',{id},token);assert.equal(failed.ok,false);assert.equal(failed.code,'PROVISION_SHEET_CREATE_FAILED');assert.equal(b.masterSheets.RegistrationRecords.find(row=>row[0]===id)[26],'');
  b.ctx.Drive.Files.create=originalCreate;const retried=b.callPlatform('approveOrganization',{id},token);assert.equal(retried.ok,true,retried.error);
- assert.equal([...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='TeamPulse - New Example Co').length,1);
+ assert.equal([...b.driveFiles.values()].filter(file=>file.mime==='application/vnd.google-apps.spreadsheet'&&file.name==='New Example Co').length,1);
  assert.equal(b.masterSheets.OrgUsers.filter(row=>row[0]===admin).length,1);assert.equal(b.tenantSheets[b.masterSheets.Organizations.find(row=>row[0]===id)[10]].credentials.filter(row=>row[2]===admin).length,1);
 });
 

@@ -150,7 +150,7 @@ src/App.jsx coordinates application state and actions. src/data/client.js select
 2. Open the private Sheet and its Apps Script project.
 3. Replace Code.gs with deployment/Code.gs. Do not keep separate Auth.gs and Bcrypt.gs copies alongside the combined file.
 4. Replace the HTML file named Index with deployment/Index.html. Update appsscript.json when the manifest changes.
-5. For initial setup, configure ADMIN_EMAIL and ADMIN_INITIAL_PASSWORD in Script Properties. SPREADSHEET_ID can override the configured Sheet ID. Run setup and authorize the manifest permissions. Initial password properties are removed after hashing; existing passwords are preserved.
+5. For initial setup, configure MASTER_SPREADSHEET_ID and ADMIN_EMAIL in Script Properties. The Master Organizations registry supplies each tenant spreadsheet ID; SPREADSHEET_ID is reserved for legacy migration tools. Run setup and authorize the manifest permissions. Set ADMIN_INITIAL_PASSWORD only for a new Admin without an existing credential; it is removed after hashing, and existing passwords are preserved.
 6. Update the existing web-app deployment through Deploy > Manage deployments > Edit > New version > Deploy. Retain the intended owner and audience configuration.
 7. Reload the /exec URL and verify the changed behavior and intended Sheet writes.
 

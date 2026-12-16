@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
- getMeetingEmptyState,getMeetingsForToday,isValidMeetingUrl,meetingCode,validateMeeting
+ getMeetingEmptyState,getMeetingsForToday,isValidMeetingUrl,isMeetingLinkPending,meetingCode,validateMeeting
 } from '../src/utils/meetings.js';
 
 const storage=new Map();
@@ -70,6 +70,25 @@ test('meeting department visibility hides meetings from other departments',()=>{
  }).length,1);
 });
 
+test('Morning and EOD meetings stay visible to every department and do not require manual links',()=>{
+ for(const key of ['morning','eod']){
+  const required={...meeting,key,id:`org-${key}`,url:'https://meet.google.com/org-'+key,departments:['Engineering']};
+  assert.equal(validateMeeting({...required,url:''}),'',`${key} can rely on its provisioned Meet URL`);
+  const visible=getMeetingsForToday([required],{now:monday,organizationTimeZone:'Asia/Kolkata',workingDays:[1,2,3,4,5],department:'Sales'});
+  assert.equal(visible.length,1,`${key} is not hidden by a department list`);
+ }
+});
+
+test('default meetings with an incomplete Meet link remain visible with pending state',()=>{
+ const pending={...meeting,key:'morning',id:'org-morning',url:'',provisioningStatus:'PENDING_CONFERENCE',departments:['Engineering']};
+ assert.equal(isMeetingLinkPending(pending),true);
+ const visible=getMeetingsForToday([pending],{now:monday,organizationTimeZone:'Asia/Kolkata',workingDays:[1,2,3,4,5],department:'Sales'});
+ assert.equal(visible.length,1);
+ assert.equal(visible[0].linkPending,true);
+ assert.equal(isMeetingLinkPending({...pending,enabled:false}),false);
+ assert.deepEqual(getMeetingsForToday([{...pending,key:'custom',id:'custom-1'}],{now:monday,organizationTimeZone:'Asia/Kolkata',workingDays:[1,2,3,4,5]}),[]);
+});
+
 test('empty meeting state offers management only to Admin/HR',()=>{
  assert.deepEqual(getMeetingEmptyState(false),{message:'No meetings set up yet.',action:null});
  assert.deepEqual(getMeetingEmptyState(true),{message:'No meetings set up yet.',action:'Add meeting'});
@@ -101,9 +120,9 @@ test('new organizations start without meetings and CRUD remains organization-sco
  await assert.rejects(organizations.saveMeeting('gritznova',saved),/Meeting not found in this organization/);
  await organizations.deleteMeeting('sawai-associates',saved.id);
  assert.equal((await organizations.listMeetings('sawai-associates')).length,2);
- await organizations.deleteMeeting('teampulse-default','teampulse-default-morning');
+ await assert.rejects(organizations.deleteMeeting('teampulse-default','teampulse-default-morning'),/cannot be deleted/);
  const remaining=await organizations.listMeetings('teampulse-default');
- assert.equal(remaining.length,1);
- assert.equal(remaining[0].title,'EOD meeting');
- assert.equal((await organizations.listMeetings('teampulse-default')).length,1);
+ assert.equal(remaining.length,2);
+ assert.deepEqual(remaining.map(item=>item.title),['Morning meeting','EOD meeting']);
+ assert.equal((await organizations.listMeetings('teampulse-default')).length,2);
 });

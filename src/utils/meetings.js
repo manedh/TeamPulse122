@@ -18,6 +18,15 @@ export function isValidMeetingUrl(value){
  }catch{return false;}
 }
 
+export function isCoreOrganizationMeeting(meeting){
+ const key=String(meeting?.key||'').toLowerCase();
+ return ['morning','eod'].includes(key)||/(?:^|-)morning$|(?:^|-)eod$/i.test(String(meeting?.id||''));
+}
+
+export function isMeetingLinkPending(meeting){
+ return isCoreOrganizationMeeting(meeting)&&meeting?.enabled===true&&!isValidMeetingUrl(meeting?.url);
+}
+
 export function validateMeeting(meeting){
  if(!String(meeting?.title||'').trim())return 'Enter a meeting title.';
  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(meeting?.time||'')))return 'Enter a valid meeting time.';
@@ -25,7 +34,8 @@ export function validateMeeting(meeting){
   return 'Choose at least one meeting day.';
  }
  if(!isValidTimeZone(meeting?.timeZone))return 'Enter a valid IANA time zone.';
- if(!isValidMeetingUrl(meeting?.url))return 'Use an HTTPS URL from meet.google.com, zoom.us, or teams.microsoft.com.';
+ const requiresUrl=!isCoreOrganizationMeeting(meeting);
+ if((requiresUrl&&!String(meeting?.url||'').trim())||(meeting?.url&&!isValidMeetingUrl(meeting.url)))return 'Use an HTTPS URL from meet.google.com, zoom.us, or teams.microsoft.com.';
  if(meeting.departments!==undefined&&(!Array.isArray(meeting.departments)||meeting.departments.some(department=>typeof department!=='string'))){
   return 'Choose valid department visibility.';
  }
@@ -80,10 +90,11 @@ export function getMeetingsForToday(meetings,{
  if(!workdaySet.has(today.weekday)||(Array.isArray(holidays)&&holidays.includes(today.date)))return [];
  const meetingList=Array.isArray(meetings)?meetings:[];
  return meetingList.flatMap(meeting=>{
-  if(meeting.enabled!==true||!isValidMeetingUrl(meeting.url))return [];
+  const linkPending=isMeetingLinkPending(meeting);
+  if(meeting.enabled!==true||(!isValidMeetingUrl(meeting.url)&&!linkPending))return [];
   const timeZone=meeting.timeZone||organizationTimeZone;
   if(!isValidTimeZone(timeZone)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(meeting.time||'')))return [];
-  if(Array.isArray(meeting.departments)&&meeting.departments.length&&!canSeeAll&&!meeting.departments.includes(department))return [];
+  if(!isCoreOrganizationMeeting(meeting)&&Array.isArray(meeting.departments)&&meeting.departments.length&&!canSeeAll&&!meeting.departments.includes(department))return [];
   const days=new Set((Array.isArray(meeting.daysOfWeek)?meeting.daysOfWeek:[]).map(Number));
   for(let offset=-2;offset<=2;offset++){
    const localDate=addDays(today.date,offset);
@@ -93,6 +104,7 @@ export function getMeetingsForToday(meetings,{
    if(!instant||localDateParts(instant,organizationTimeZone).date!==today.date)continue;
    return [{
     ...meeting,
+    linkPending,
     displayTime:formatTimeInZone(instant,organizationTimeZone),
     displayTimeZone:shortTimeZoneName(instant,organizationTimeZone)
    }];

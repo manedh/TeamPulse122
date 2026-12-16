@@ -19,14 +19,14 @@ test('task fields validate description, all priorities/statuses, optional projec
 test('team leaders get employee names for assignment without gaining other private employee records',()=>{
  const b=backend('l@company.test');const state=b.call('bootstrap').data.db;assert.ok(state.taskAssignees.some(person=>person.id==='x'));assert.equal(state.employees.some(person=>person.id==='x'),false);assert.ok(state.taskAssignees.every(person=>Object.keys(person).sort().join(',')==='id,name'));
  assert.equal(b.call('create',{collection:'tasks',record:task({assignee:'x',projectId:'p'})}).ok,true);
- const employee=b.call('login',{email:'e@company.test',password}).data;assert.equal(employee.db.taskAssignees.length,0);
+ const employee=b.call('login',{email:'e@company.test',password}).data,employeeState=b.call('bootstrap',{},employee.token).data.db;assert.equal(employeeState.taskAssignees.length,0);
 });
 test('standalone tasks stay scoped to their manager and assignee',()=>{
  const b=backend('l@company.test');const created=b.call('create',{collection:'tasks',record:task({assignee:'x',managerId:'a'})});assert.equal(created.ok,true,created.error);const id=created.data.db.tasks.at(-1).id;
  assert.equal(created.data.db.tasks.at(-1).managerId,'l');
- const other=b.call('login',{email:'e@company.test',password}).data;assert.equal(other.db.tasks.some(row=>row.id===id),false);
+ const other=b.call('login',{email:'e@company.test',password}).data,otherState=b.call('bootstrap',{},other.token).data.db;assert.equal(otherState.tasks.some(row=>row.id===id),false);
  assert.equal(b.call('taskStatus',{id,status:'Completed'},other.token).ok,false);
- const assignee=b.call('login',{email:'x@company.test',password}).data;assert.equal(assignee.db.tasks.some(row=>row.id===id),true);assert.equal(b.call('taskStatus',{id,status:'Blocked'},assignee.token).ok,true);
+ const assignee=b.call('login',{email:'x@company.test',password}).data,assigneeState=b.call('bootstrap',{},assignee.token).data.db;assert.equal(assigneeState.tasks.some(row=>row.id===id),true);assert.equal(b.call('taskStatus',{id,status:'Blocked'},assignee.token).ok,true);
  assert.equal(b.call('updateRecord',{collection:'tasks',id,record:{title:'Not allowed'}},assignee.token).ok,false);
  assert.equal(b.call('updateRecord',{collection:'tasks',id,record:{projectId:'q'}}).ok,false);
 });
